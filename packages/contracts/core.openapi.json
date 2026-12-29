@@ -1,0 +1,23 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "PIOS Core", "version": "0.2.0" },
+  "servers": [{ "url": "http://127.0.0.1:8001" }],
+  "paths": {
+    "/health": { "get": { "summary": "Core process and database health" } },
+    "/projects": { "get": { "summary": "List projects" }, "post": { "summary": "Create a project" } },
+    "/projects/{project_id}/sources/{source_id}/analysis": {
+      "get": { "summary": "Read source analysis" },
+      "put": { "summary": "Save or replace source analysis" },
+      "patch": { "summary": "Mark analysis draft or reviewed" }
+    },
+    "/projects/{project_id}/requirements/{requirement_id}": {
+      "patch": { "summary": "Edit requirement text or change approval status" }
+    },
+    "/projects/{project_id}/requirements/generate-test-cases": {
+      "post": { "summary": "Generate scenarios for every approved requirement" }
+    },
+    "/projects/{project_id}/test-cases/{test_case_id}": {
+      "patch": { "summary": "Edit scenario text or change approval status" }
+    }
+  }
+}

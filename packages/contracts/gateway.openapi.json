@@ -1,0 +1,17 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "PIOS Gateway", "version": "0.2.0" },
+  "servers": [{ "url": "http://127.0.0.1:8000" }],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Aggregated gateway and core health",
+        "responses": { "200": { "description": "Gateway can reach core" }, "503": { "description": "Core is unavailable" } }
+      }
+    },
+    "/projects": {
+      "get": { "summary": "Proxy to core project list" },
+      "post": { "summary": "Proxy to core project create" }
+    }
+  }
+}

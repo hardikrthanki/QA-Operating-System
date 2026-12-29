@@ -1,0 +1,26 @@
+---
+description: Update PIOS documentation in the same change as any structural change
+alwaysApply: true
+---
+
+# Documentation travels with structural changes
+
+When a change alters any of these, update the matching docs **in the same change**:
+
+| Change | Update |
+|---|---|
+| User workflow / screens | `docs/HANDOVER.md` §9 Product flow |
+| API endpoints | `docs/HANDOVER.md` §10 API reference |
+| Database schema / migrations | `docs/HANDOVER.md` §8 Data model (and add an Alembic revision) |
+| Service boundary / process model | `docs/architecture/OVERVIEW.md`, `SERVICE_BOUNDARIES.md`, `DATA_OWNERSHIP.md` |
+| Safety behaviour (allowlists, write guards, secrets, stop/kill) | `docs/HANDOVER.md` §13 Safety and security |
+| Setup, start, backup/restore | `README.md`, `docs/HANDOVER.md` §6, `docs/BACKUP_AND_RESTORE.md` |
+
+Rules:
+- Keep `docs/HANDOVER.md` true to what is built: current behaviour, verification performed, known limitations, and the next approved step.
+- Clearly separate **Current behaviour**, **Planned (not built)**, and **Decisions needed**. Never describe planned work as built.
+- Do not document unverified behaviour. If it was not run or tested, say so.
+- Pure internal refactors that change none of the above need no doc changes. Don't add docs for their own sake.
+- Handover between agents relies on these docs, not old chat context.
+
+Example: adding `POST /backups/{name}/restore` meant updating §10 API reference and `docs/BACKUP_AND_RESTORE.md` in that same change.

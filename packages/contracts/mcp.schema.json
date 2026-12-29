@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pios.mcp.tool",
+  "title": "MCP tool registration",
+  "type": "object",
+  "required": ["name", "permission", "enabled"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "purpose": { "type": "string" },
+    "permission": { "enum": ["deny", "read", "execute"] },
+    "enabled": { "type": "boolean" }
+  }
+}

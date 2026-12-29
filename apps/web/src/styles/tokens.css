@@ -1,0 +1,35 @@
+:root {
+  --canvas: #040914;
+  --panel: #0a1628;
+  --panel-raised: #102038;
+  --panel-soft: #16304f;
+  --line: rgba(126, 196, 255, .14);
+  --line-strong: rgba(126, 196, 255, .26);
+  --ivory: #f3f8ff;
+  --muted: #9db4d4;
+  --faint: #7d96b8;
+  --accent: #3ad7ff;
+  --accent-2: #5b8cff;
+  --accent-ink: #031018;
+  --success: #3dffb0;
+  --warning: #ffc857;
+  --danger: #ff7a8a;
+  --success-bg: rgba(61, 255, 176, .12);
+  --warning-bg: rgba(255, 200, 87, .12);
+  --danger-bg: rgba(255, 122, 138, .12);
+  --sidebar-bg: #030814;
+  --sidebar-text: #f3f8ff;
+  --sidebar-muted: #9db4d4;
+  --glow: 0 24px 60px rgba(0, 0, 0, .38);
+  --inset: inset 0 1px 0 rgba(255, 255, 255, .04);
+  --radius: 18px;
+  --sidebar: 272px;
+  --font-display: "Outfit", "Segoe UI", sans-serif;
+  --font-ui: "Inter", "Segoe UI", sans-serif;
+  --mcp: #3aa0ff;
+  --rag: #3dff9a;
+  --rie: #b56bff;
+  --air: #ff9a3d;
+  --ri: #3ad7ff;
+  --oi: #7b8cff;
+}

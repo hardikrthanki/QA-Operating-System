@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pios.rag.passage",
+  "title": "RAG retrieved passage",
+  "type": "object",
+  "required": ["project_id", "source_id", "file_hash", "source_ref", "text"],
+  "properties": {
+    "project_id": { "type": "string" },
+    "source_id": { "type": "string" },
+    "file_hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "source_ref": { "type": "string" },
+    "text": { "type": "string" }
+  }
+}

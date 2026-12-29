@@ -5,12 +5,15 @@
 *.sqlite
 *.sqlite3
 backend/.venv/
+services/core/.venv/
 backend/__pycache__/
 **/__pycache__/
 *.py[cod]
 *.tsbuildinfo
 node_modules/
 frontend/dist/
+apps/web/dist/
+apps/web/node_modules/
 dist/
 coverage/
 playwright-report/
@@ -22,4 +25,8 @@ runtime_data/
 .ruff_cache/
 .mypy_cache/
 *.log
+/reports/
+/.codex_doc_extract/
+/AgriOne UAT Reports*/
+/agri-one-dev-validation.*
 

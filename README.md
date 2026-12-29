@@ -1,6 +1,6 @@
-# AI QA Platform — Block 1
+# PIOS — Stage 1 foundation
 
-A local-first QA workspace for organizing projects, importing specifications, reviewing test scenarios, and collecting safe web smoke-test evidence. The frontend, API, SQLite database, project files, and logs run on your Windows computer. Block 1 does not call a paid AI service.
+A local-first QA operating system for organizing projects, importing specifications, reviewing test scenarios, and collecting safe web smoke-test evidence. The web UI, gateway, core service, SQLite database, project files, and logs run on your Windows computer. Stage 1 does not call a paid AI service.
 
 ## Start on Windows
 
@@ -11,41 +11,45 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup.ps1
 ```
 
-Then start the platform:
+Then start the platform by double-clicking **Open PIOS.bat** in this folder. That starts the local services and opens the dashboard. You can also start it from PowerShell:
 
 ```powershell
 .\scripts\start.ps1
 ```
 
-Open **http://localhost:5173**. The API health check is at **http://127.0.0.1:8000/health**. Stop the local services with `.scriptsstop.ps1`.
+Open **http://localhost:5173**. Do not open `apps\web\index.html` directly; that file needs the local web server. The gateway health check is at **http://127.0.0.1:8000/health**. Core health is at **http://127.0.0.1:8001/health**. Stop the local services with **Stop PIOS.bat** or `.\scripts\stop.ps1`.
 
-The scripts resolve their own folder, so paths with spaces work. Setup creates `backend\.venv`, installs Python and JavaScript packages, installs the local Playwright Chromium browser into the ignored `.playwright-browsers` folder, and runs the Alembic migration. Start launches both services in the background and writes logs under `runtime_data\logs`.
+The scripts resolve their own folder, so paths with spaces work. Setup creates `services\core\.venv`, installs Python and JavaScript packages, installs the local Playwright Chromium browser into the ignored `.playwright-browsers` folder, and runs the Alembic migration. Start launches the web UI, gateway, and core in the background and writes logs under `runtime_data\logs`.
 
 ## What Block 1 includes
 
-- A two-screen dark dashboard: Overview and Requirements & Testing.
+- A numbered dark dashboard: Home, Setup, Document, Requirements, Scenarios, Test cases, and About. Each screen shows the next job first and keeps share, health, and extra tools collapsed.
 - Persistent project profiles with optional local Git repository detection, edit/archive, and safe reconnect/recovery.
 - Default Local, Dev, QA, UAT, Staging, and Prod environments. Production cannot be allowlisted or run.
 - Windows Credential Manager integration for project secrets. Profile fields reject credential-shaped names; secret values are never returned by API responses or stored in SQLite.
 - DOCX, TXT, and Markdown import with source file hashes and paragraph/line provenance. Imported candidates remain pending for your review.
+- Separate per-source analysis tabs for My understanding, business rules, dependencies, risks, open questions, and assumptions. Findings retain DOCX section/paragraph references and stay marked as draft until reviewed.
+- Share and download controls on every analysis tab, including requirements and testing. Share opens the device share sheet when supported or copies that tab's Markdown to the clipboard; Download saves a `.md` file with the tab's findings and source references. Sharing is user-directed and does not publish a public link.
 - Manual, local Ollama, and local CLI bridge AI adapters. AI output is schema-validated and saved as suggestions requiring human approval. Ollama is restricted to loopback addresses; the CLI runs without a shell in read-only mode. Generated text is never executed as code.
-- Four deduplicated manual test scenarios for each approved requirement and one fixed, safe AUTO page-load smoke test per project.
+- Deduplicated manual scenarios for each approved requirement. Functional coverage is always created; negative, boundary, logic, performance, security, usability, responsive, accessibility, navigation, and non-functional tests are added only when the rule’s functionality needs them. Duplicate rules in the same section are rejected. Requirements and cases carry P1/P2/P3 priority. One fixed, safe AUTO page-load smoke test is kept per project.
+- A local QA run that rejects headings and labels, accepts clear sourced rules, generates and validates scenarios, and leaves only uncertain requirements, open questions, and failed checks for human review.
+- Post-upload validation and traceability from source paragraph to analysis tabs, requirements, scenarios, and detailed test cases. Approved scenarios become scenario-specific test cases. Excel export is one readable Test cases sheet with a scenario-specific ID and all steps in one column. Analysis tabs stay in the portal.
 - A fixed Playwright runner that requires an approved AUTO case and an explicitly allowlisted non-production environment. It checks the HTTP response and page title, captures a screenshot, and records a read-only SQLite table check when one is configured.
 - Hashed, append-only evidence and audit rows in SQLite; files are created without overwriting existing evidence.
 
 ## Architecture
 
 ```text
-frontend/  React + TypeScript + Vite + Tailwind + lucide-react
-backend/   FastAPI + Pydantic + SQLAlchemy + Alembic
-           app/       API routes, validation, services, runner
-           migrations/ versioned SQLite schema
-           prompts/   versioned AI prompt templates
-runtime_data/          ignored local data (created at runtime)
+apps/web/       React + TypeScript + Vite dashboard
+apps/gateway/   Public API on port 8000
+services/core/  System of record on port 8001
+services/mcp|rag|rie|air|ri|oi/  Reserved health stubs for later stages
+packages/       Shared contracts and identifiers
+runtime_data/   ignored local data (created at runtime)
   pios.db
   projects/<project UUID>/{specs,scripts,evidence}/
   logs/
-scripts/                PowerShell setup, start, and stop
+scripts/        PowerShell setup, start, and stop
 ```
 
 SQLAlchemy is the replaceable data-access layer. SQLite is used by default and needs no separate database service. Set `QA_OS_DATABASE_URL` to a compatible PostgreSQL URL when a PostgreSQL adapter/driver and deployment configuration are added.
@@ -60,13 +64,13 @@ Copy `.env.example` to `.env` only if you want to keep a local settings referenc
 - `OLLAMA_BASE_URL` and `OLLAMA_MODEL`: Ollama on loopback only.
 - `QA_OS_CLI_BINARY`: local CLI executable for the optional bridge.
 
-Do not enter production URLs as test targets. Do not add credentials to repository URLs, environment URLs, or project profile JSON. Save credentials through Credential Manager in the Overview screen.
+Do not enter production URLs as test targets. Do not add credentials to repository URLs, environment URLs, or project profile JSON. Save credentials through Credential Manager on the Project setup screen.
 
 ## Tests and build
 
 ```powershell
-& .\backend\.venv\Scripts\python.exe -m pytest .\backend\tests -v
-Set-Location .\frontend
+& .\services\core\.venv\Scripts\python.exe -m pytest .\services\core\tests -v
+Set-Location .\apps\web
 npm run build
 ```
 

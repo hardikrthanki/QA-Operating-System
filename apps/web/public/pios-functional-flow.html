@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PIOS Phase 1 - functional flow</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --muted:#9aa3b2; --faint:#6b7385; --accent:#4f9dff; --warn:#e0a526; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header, main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 32px 0 10px; }
+  h3 { font-size: 15px; margin: 0; }
+  p { margin: 0 0 8px; }
+  .muted { color: var(--muted); }
+  .faint { color: var(--faint); font-size: 12px; }
+  .stats { display: flex; gap: 32px; flex-wrap: wrap; margin: 18px 0 4px; }
+  .stat b { display:block; font-size: 22px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .toolbar { display:flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .download { color: var(--bg); background: var(--accent); padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; }
+  .flow { position: relative; border:1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 16px; overflow-x: auto; }
+  .flow-grid { position: relative; display: grid; grid-template-columns: repeat(7, 176px); column-gap: 64px; row-gap: 14px; min-width: 1200px; }
+  .flow svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .node { position: relative; z-index: 1; text-align:left; background: #1d212b; color: var(--text); border:1px solid var(--line); border-radius:6px; padding: 8px 10px; cursor:pointer; font: inherit; }
+  .node small { display:block; color: var(--faint); font-size: 11px; margin-top: 2px; }
+  .node.on { border-color: var(--accent); background:#20283a; }
+  .node.near { border-color: #3c4a63; }
+  .panel { border:1px solid var(--line); border-radius:8px; background: var(--panel); padding: 16px; }
+  .pill { display:inline-block; font-size: 11px; color: var(--muted); border:1px solid var(--line); border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  .deps { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+  .deps ul { margin: 6px 0 0; padding-left: 18px; }
+  .deps li { margin: 3px 0; }
+  .deps em { color: var(--faint); font-style: normal; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border:1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align:left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 600; background: #13161d; }
+  tr:last-child td { border-bottom: 0; }
+  .filters { display:flex; flex-wrap:wrap; gap: 6px; margin: 8px 0 10px; }
+  .filters button { background: transparent; color: var(--muted); border:1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+  .filters button.on { color: var(--text); border-color: var(--accent); }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .life { margin: 0 0 14px; }
+  .life .states span { display:inline-block; border:1px solid var(--line); border-radius: 4px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 12px; }
+  .life .states i { font-style: normal; color: var(--faint); margin-right: 4px; }
+  .callout { border-left: 3px solid var(--warn); background: var(--panel); padding: 12px 14px; border-radius: 6px; margin-top: 24px; }
+  @media (max-width: 900px) { .grid2, .deps { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="toolbar">
+    <div>
+      <h1>PIOS Phase 1 - functional flow</h1>
+      <p class="muted">Every screen, user action and recorded activity built so far, and which other parts of PIOS each action changes. Built from the code in services/core/app and apps/web/src.</p>
+    </div>
+    <a class="download" href="pios-functional-flow.html" download="pios-functional-flow.html">Download this page</a>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<main>
+  <h2>Flow and dependencies</h2>
+  <p class="muted">Left to right is the order work moves through PIOS. Click a box to highlight what it depends on and what it affects.</p>
+  <div class="flow" id="flow"><div class="flow-grid" id="grid"></div><svg id="lines"></svg></div>
+
+  <h2 id="detail-title"></h2>
+  <div class="panel" id="detail"></div>
+
+  <h2>Every action and what it affects</h2>
+  <div class="filters" id="filters"></div>
+  <table>
+    <thead><tr><th style="width:14%">Module</th><th style="width:18%">Action</th><th style="width:28%">What it changes</th><th style="width:22%">Also affects</th><th>Activity logged</th></tr></thead>
+    <tbody id="actions"></tbody>
+  </table>
+
+  <div class="grid2">
+    <div>
+      <h2>Rules that block an action</h2>
+      <table><thead><tr><th style="width:45%">Rule</th><th>What it blocks</th></tr></thead><tbody id="guards"></tbody></table>
+    </div>
+    <div>
+      <h2>Status lifecycles</h2>
+      <div id="lifecycles"></div>
+    </div>
+  </div>
+
+  <div class="callout">
+    <b>Not in Phase 1 yet.</b> Requirement intelligence (RIE), Autonomous runner (AIR), Release intelligence (RI) and Observability intelligence (OI) appear on Home and Dashboard as "Coming later" cards. They have no actions yet.
+  </div>
+</main>
+
+<script>
+const MODULES = [
+  { id: "setup", title: "Project setup", where: "Step 2 - Setup", col: 0, row: 0, summary: "Creates the project and holds everything that stays when you reset: profile, environments, and saved logins.", actions: [
+    { name: "Create project", changes: "New project with its environments", affects: "Home, Dashboard, project picker", logs: "project.created" },
+    { name: "Edit project details", changes: "Name, description, application profile", affects: "Home header, Dashboard row", logs: "project.updated" },
+    { name: "Add / edit environment", changes: "Environment URL and allowlist flag", affects: "Execution (only allowlisted, non-production environments can run)", logs: "environment.created / environment.updated" },
+    { name: "Save login securely", changes: "Credential in Windows Credential Manager", affects: "Automated runs can sign in", logs: "credential.stored" },
+    { name: "Reset project", changes: "Deletes documents, analysis, requirements, test cases, runs, evidence, quality sample. Keeps setup, environments and logins", affects: "Every step; Home and Dashboard return to empty", logs: "project.reset" },
+    { name: "Archive project", changes: "Status becomes Archived", affects: "Left out of Dashboard totals and charts", logs: "project.archived" },
+    { name: "Reconnect storage", changes: "Re-links the storage folder and recovers files", affects: "Document list", logs: "project.reconnected" } ] },
+  { id: "runqa", title: "Run QA (automation)", where: "Step 1 - Home button", col: 0, row: 1, summary: "One click that repeats the whole pipeline: re-reads the document, decides clear lines, generates and refreshes test cases.", actions: [
+    { name: "Run QA", changes: "Re-reads document, repairs paragraph refs, auto-approves clear requirements, rejects labels and duplicates, generates cases, removes cases that no longer apply, refreshes outdated details, auto-approves ready cases", affects: "Document review, Requirements, Scenarios, Test cases, Quality, Home, Dashboard", logs: "qa.pipeline.ran (+ test_cases.generated)" } ] },
+  { id: "upload", title: "Document upload", where: "Step 3 - Document", col: 0, row: 2, summary: "The FRD enters here. Every requirement, finding and test case traces back to a paragraph of this file.", actions: [
+    { name: "Upload document", changes: "Saves DOCX / TXT / MD (max 20 MB), extracts candidate lines, builds the document analysis", affects: "Requirements (new pending lines), Document review tabs, Version impact when an older version exists", logs: "source.imported, source.analysis.created, source.version.compared" },
+    { name: "Revalidate document", changes: "Re-reads the file, adds missed requirements, cleans citations, repairs paragraph refs", affects: "Requirements, test case trace", logs: "source.revalidated" } ] },
+  { id: "review", title: "Document review", where: "Step 3 - Document tabs", col: 1, row: 0, summary: "Understanding, business rules, questions, gaps and risks found in the document. A person confirms or corrects them.", actions: [
+    { name: "Edit / Add finding, then Save this step", changes: "Summary, review note and findings on the open tab", affects: "Test case preconditions and related info, Home insights, Dashboard findings", logs: "source.analysis.saved" },
+    { name: "Mark resolved / Reopen", changes: "Finding status (saved immediately)", affects: "Open question and gap counts on Home and Dashboard, quality 'open question' flag", logs: "source.analysis.saved" },
+    { name: "Promote to requirement", changes: "Creates a pending requirement from the finding and marks the finding resolved", affects: "Requirements (needs approval), then Scenarios", logs: "source.analysis.promoted" },
+    { name: "Mark document review complete / Reopen", changes: "Review status: draft or reviewed", affects: "Home next action and Upcoming actions", logs: "source.analysis.reviewed / source.analysis.reopened" } ] },
+  { id: "version", title: "New version impact", where: "Step 4 - Requirements panel", col: 1, row: 1, summary: "When a newer document is uploaded, each changed, removed and new line is compared with the previous version and waits for a decision.", actions: [
+    { name: "Changed: Use new wording", changes: "New requirement approved, old one rejected", affects: "Old test cases rejected, new test cases generated", logs: "source.version.resolved" },
+    { name: "Changed: Keep old", changes: "New line rejected, old requirement re-linked to the new file", affects: "No test case change", logs: "source.version.resolved" },
+    { name: "Removed: Retire", changes: "Old requirement rejected", affects: "Its test cases rejected", logs: "source.version.resolved" },
+    { name: "Removed: Keep", changes: "Old requirement stays, re-linked to the new file", affects: "No test case change", logs: "source.version.resolved" } ] },
+  { id: "reqs", title: "Requirements", where: "Step 4 - Requirements", col: 2, row: 0, summary: "Each extracted line is approved, edited or rejected. Only approved requirements produce scenarios.", actions: [
+    { name: "Approve requirement", changes: "Status approved", affects: "Scenarios can be generated, Run QA includes it", logs: "requirement.reviewed" },
+    { name: "Reject requirement", changes: "Status rejected", affects: "All linked test cases rejected", logs: "requirement.reviewed" },
+    { name: "Edit requirement", changes: "Text, actors or category; status back to pending", affects: "Linked approved test cases go back to pending", logs: "requirement.edited" },
+    { name: "Bulk approve / reject", changes: "Many requirements at once", affects: "Same as single approve / reject", logs: "requirements.bulk_reviewed" } ] },
+  { id: "gen", title: "Scenario generation", where: "Step 5 - Scenarios", col: 3, row: 0, summary: "Builds one test case per applicable scenario type (functional, negative, boundary, logic, performance, security incl. OWASP, usability and more).", actions: [
+    { name: "Generate (one requirement)", changes: "Test cases with steps, preconditions and test data", affects: "Test cases list, Quality, Dashboard counts", logs: "test_cases.generated" },
+    { name: "Generate for all approved", changes: "Same, for every approved requirement", affects: "Test cases list, Quality, Dashboard counts", logs: "test_cases.generated" },
+    { name: "Refresh details", changes: "Rebuilds steps, preconditions and test data on outdated cases", affects: "Test case content", logs: "test_cases.enriched" } ] },
+  { id: "cases", title: "Test case review", where: "Step 6 - Test cases", col: 4, row: 0, summary: "A person approves, edits or rejects each generated test case before it can be run.", actions: [
+    { name: "Approve test case", changes: "Status approved (Reviewed)", affects: "Can be run, counts toward readiness", logs: "test_case.reviewed" },
+    { name: "Reject test case", changes: "Status rejected", affects: "Excluded from runs and counts", logs: "test_case.reviewed" },
+    { name: "Edit test case", changes: "Title, type, steps or expected result; back to pending", affects: "Must be approved again before running", logs: "test_case.edited" },
+    { name: "Bulk approve / reject", changes: "Many test cases at once", affects: "Same as single approve / reject", logs: "test_cases.bulk_reviewed" } ] },
+  { id: "quality", title: "Quality review", where: "Step 6 - Quality tab", col: 5, row: 0, summary: "Scores every test case (100 minus issue penalties) and lets a person spot-check a random sample.", actions: [
+    { name: "Draw quality sample", changes: "10% of pending / approved cases (5 to 25)", affects: "Quality review tab", logs: "quality.sample.drawn" },
+    { name: "Give sample verdict", changes: "Verdict on one sampled case", affects: "Sample progress", logs: "quality.sample.reviewed" } ] },
+  { id: "exec", title: "Execution and evidence", where: "Step 6 - Execute", col: 5, row: 1, summary: "Runs are recorded against an environment. Evidence and the activity log can never be edited or deleted.", actions: [
+    { name: "Record manual run", changes: "PASS / FAIL / BLOCKED / SKIPPED with note and evidence", affects: "Dashboard pass rate, trend, failures; Home release readiness and defects", logs: "test_case.manual_executed" },
+    { name: "Run automated test", changes: "Runner script plus immutable evidence files", affects: "Same as manual run", logs: "test_case.executed" } ] },
+  { id: "export", title: "Excel export", where: "Step 6 - Export", col: 5, row: 2, summary: "Read-only download of test cases with steps, data and trace.", actions: [
+    { name: "Export Excel", changes: "Downloads a workbook", affects: "Nothing (read-only)", logs: "Not logged" } ] },
+  { id: "home", title: "Home", where: "Step 1 - Home", col: 6, row: 0, summary: "Shows the single next action, quality overview, release readiness (GO / HOLD / NO GO), trends, activity and insights for the active project.", actions: [
+    { name: "Switch project", changes: "Active project", affects: "Every step shows that project", logs: "Not logged" } ] },
+  { id: "dash", title: "Dashboard", where: "Above the steps", col: 6, row: 1, summary: "All projects together: KPIs, project table, run results, coverage funnel, priority and type charts, 30-day trend, project detail.", actions: [
+    { name: "Open project", changes: "Switches to the project and opens Home", affects: "Active project", logs: "Not logged" } ] },
+];
+
+const EDGES = [
+  ["setup", "upload", "project ready for a document"], ["setup", "exec", "environments and saved logins"],
+  ["upload", "review", "builds the analysis"], ["upload", "reqs", "extracts candidate lines (pending)"], ["upload", "version", "only when an older version exists"],
+  ["version", "reqs", "use new / keep old / retire / keep"], ["version", "cases", "rejects old cases, creates new ones"],
+  ["review", "reqs", "promote finding"], ["review", "cases", "findings feed preconditions and related info"],
+  ["runqa", "review", "makes sure the analysis exists"], ["runqa", "reqs", "auto-approves clear lines, rejects labels and duplicates"],
+  ["runqa", "gen", "generates for approved requirements"], ["runqa", "cases", "refreshes details, auto-approves ready cases"],
+  ["reqs", "gen", "approved requirements only"], ["reqs", "cases", "reject or edit cascades to linked cases"],
+  ["gen", "cases", "new pending test cases"], ["cases", "quality", "every case is scored"], ["cases", "exec", "approved cases only"], ["cases", "export", "export to Excel"],
+  ["reqs", "home", "pending decisions, next action"], ["quality", "home", "quality score and insights"], ["exec", "home", "release readiness, open defects"],
+  ["reqs", "dash", "approval percentage"], ["cases", "dash", "approved and generated counts"], ["exec", "dash", "run results, pass rate, trend"],
+].map(([from, to, label]) => ({ from, to, label }));
+
+const GUARDS = [
+  ["Requirement must be approved", "Generating scenarios and approving its test cases"],
+  ["Test case must be approved", "Recording a manual run or running it automatically"],
+  ["Production and read-only environments", "Any execution; production can never be allowlisted"],
+  ["Environment must have a URL and be allowlisted", "Automated runs"],
+  ["PASS needs a short note or evidence", "Saving a PASS result without an observation"],
+  ["Type the exact project name", "Reset project"],
+  ["DOCX, TXT or Markdown, max 20 MB, UTF-8 text", "Upload of other files"],
+  ["Evidence and activity log are append-only", "Editing or deleting runs, evidence and history"],
+];
+
+const LIFECYCLES = [
+  ["Requirement", ["Pending", "Approved", "Rejected"], "Editing sends it back to Pending; rejecting rejects its test cases."],
+  ["Test case", ["Pending", "Approved", "Run: PASS / FAIL / BLOCKED / SKIPPED"], "Editing sends it back to Pending; requirement rejected means case rejected."],
+  ["Document finding", ["Open", "Resolved / Accepted / Mitigated / Out of scope"], "Promote turns it into a pending requirement and marks it resolved."],
+  ["Document review", ["Draft", "Reviewed"], "Reopen returns it to Draft."],
+  ["Version change", ["Open", "Resolved"], "Resolved by Use new, Keep old, Retire or Keep."],
+  ["Release readiness", ["Not started", "Needs decisions", "Blocked", "Testing", "Almost ready", "Ready (GO)"], "GO only when every approved test case has a passing run."],
+];
+
+const byId = Object.fromEntries(MODULES.map(m => [m.id, m]));
+const titleOf = id => byId[id].title;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const activities = new Set(MODULES.flatMap(m => m.actions.flatMap(a => a.logs.split(/[,/+()]/).map(s => s.trim()).filter(s => /^[a-z_]+\.[a-z_.]+$/.test(s)))));
+const actionCount = MODULES.reduce((n, m) => n + m.actions.length, 0);
+
+document.getElementById("stats").innerHTML =
+  [[MODULES.length, "Modules in the flow"], [actionCount, "User actions"], [activities.size, "Activity types logged"], [EDGES.length, "Dependencies between modules"]]
+  .map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+
+let selected = "reqs";
+const grid = document.getElementById("grid");
+grid.innerHTML = MODULES.map(m => `<button class="node" data-id="${m.id}" style="grid-column:${m.col + 1};grid-row:${m.row + 1}">${esc(m.title)}<small>${esc(m.where)}</small></button>`).join("");
+grid.querySelectorAll(".node").forEach(b => b.addEventListener("click", () => { selected = b.dataset.id; render(); }));
+
+function drawLines() {
+  const svg = document.getElementById("lines");
+  const host = document.getElementById("flow");
+  const base = grid.getBoundingClientRect();
+  svg.setAttribute("width", grid.scrollWidth); svg.setAttribute("height", grid.scrollHeight);
+  svg.innerHTML = "";
+  const rect = id => { const el = grid.querySelector(`[data-id="${id}"]`); const r = el.getBoundingClientRect(); return { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height }; };
+  EDGES.forEach(e => {
+    const a = rect(e.from), b = rect(e.to);
+    const on = e.from === selected || e.to === selected;
+    const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
+    const dx = Math.max(24, (x2 - x1) / 2);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", on ? "#4f9dff" : "#3a4150");
+    path.setAttribute("stroke-width", on ? 1.8 : 1);
+    path.setAttribute("opacity", on ? 1 : 0.6);
+    svg.appendChild(path);
+  });
+}
+
+function renderDetail() {
+  const m = byId[selected];
+  document.getElementById("detail-title").textContent = m.title;
+  const incoming = EDGES.filter(e => e.to === selected), outgoing = EDGES.filter(e => e.from === selected);
+  document.getElementById("detail").innerHTML = `
+    <h3>${esc(m.title)}<span class="pill">${esc(m.where)}</span></h3>
+    <p class="muted" style="margin-top:6px">${esc(m.summary)}</p>
+    <table style="margin-top:10px"><thead><tr><th style="width:22%">Action</th><th style="width:36%">What it changes</th><th style="width:24%">Also affects</th><th>Activity logged</th></tr></thead>
+    <tbody>${m.actions.map(a => `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.changes)}</td><td>${esc(a.affects)}</td><td class="muted">${esc(a.logs)}</td></tr>`).join("")}</tbody></table>
+    <div class="deps">
+      <div><b>Depends on</b><ul>${incoming.length ? incoming.map(e => `<li>${esc(titleOf(e.from))} <em>- ${esc(e.label)}</em></li>`).join("") : "<li class='muted'>Starting point. Nothing feeds into it.</li>"}</ul></div>
+      <div><b>Changes here affect</b><ul>${outgoing.length ? outgoing.map(e => `<li>${esc(titleOf(e.to))} <em>- ${esc(e.label)}</em></li>`).join("") : "<li class='muted'>End of the flow. It only displays results.</li>"}</ul></div>
+    </div>`;
+}
+
+function renderNodes() {
+  const near = new Set(EDGES.flatMap(e => e.from === selected ? [e.to] : e.to === selected ? [e.from] : []));
+  grid.querySelectorAll(".node").forEach(b => {
+    b.classList.toggle("on", b.dataset.id === selected);
+    b.classList.toggle("near", near.has(b.dataset.id));
+  });
+}
+
+function renderFilters() {
+  const filters = ["all", ...MODULES.map(m => m.id)];
+  document.getElementById("filters").innerHTML = filters.map(f => `<button data-f="${f}" class="${f === currentFilter ? "on" : ""}">${f === "all" ? `All (${actionCount})` : esc(titleOf(f))}</button>`).join("");
+  document.querySelectorAll("#filters button").forEach(b => b.addEventListener("click", () => { currentFilter = b.dataset.f; renderFilters(); renderActions(); }));
+}
+let currentFilter = "all";
+
+function renderActions() {
+  const list = currentFilter === "all" ? MODULES : MODULES.filter(m => m.id === currentFilter);
+  document.getElementById("actions").innerHTML = list.flatMap(m => m.actions.map(a => `<tr><td class="muted">${esc(m.title)}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.changes)}</td><td>${esc(a.affects)}</td><td class="muted">${esc(a.logs)}</td></tr>`)).join("");
+}
+
+document.getElementById("guards").innerHTML = GUARDS.map(([r, b]) => `<tr><td><b>${esc(r)}</b></td><td>${esc(b)}</td></tr>`).join("");
+document.getElementById("lifecycles").innerHTML = LIFECYCLES.map(([name, states, note]) => `<div class="life"><b>${esc(name)}</b><div class="states">${states.map((s, i) => `<span>${esc(s)}</span>${i < states.length - 1 ? "<i>&rarr;</i>" : ""}`).join("")}</div><p class="faint">${esc(note)}</p></div>`).join("");
+
+function render() { renderNodes(); renderDetail(); drawLines(); }
+renderFilters(); renderActions(); render();
+window.addEventListener("resize", drawLines);
+</script>
+</body>
+</html>
