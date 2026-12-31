@@ -80,6 +80,30 @@ If a website card later says **Sign-in expired**, click **Sign in again** before
 
 ---
 
+## Path C: UAT Testing round
+
+Added 30 Dec 2026. Use this for a full acceptance round across modules and roles. It works on both Path A and Path B. In PIOS, open **Testing guide** and choose **UAT Testing round**.
+
+**Short version:** Set up → Create a round and roles → Build the test plan → Map the website → Add and approve checks → Run → Review → Publish → UAT Results → Findings.
+
+| # | Step | Where to go | What to click / do | What you get | Done when |
+|---|---|---|---|---|---|
+| C1 | **Set up the website and logins** | Settings | One-time setup S1–S4. Save a login for each role that signs in with a username and password. | A website and logins PIOS can use | The website is allowed and every role can sign in |
+| C2 | **Create a round and its roles** | **UAT Testing** | **New round** → name → **Create round**. Click **Setup**. On **Roles and files** add each role, choose how it signs in, **Save roles**, and add files for upload steps. On **Round settings** choose the test website and scope. | A round with its roles | The round shows its test website and every role is saved |
+| C3 | **Build the test plan from your document** | **UAT Testing** → **Prepare** → **Test plan** | Choose a project document and **Create test plan**, or **Upload a document**. Match document roles to login roles and **Confirm roles**. Accept, reject or edit items in *What to test*, *Business rules*, *Dependencies* and *Gaps and questions*. | A reviewed list of what to test, rules, dependencies and open questions | No plan items left to review |
+| C4 | **Map the website for each role** | **UAT Testing** → **Prepare** → **Site map** | Tick roles and click **Map the website** (read-only). Open screens to see actions, fields and tabs; use **Compare roles**. Back on **Test plan**, check the matching screen for each item. | A screen map per role and screen matches for the plan | Each role has a map and plan items point to the right screens |
+| C5 | **Create and approve checks** | **UAT Testing** → **Prepare** → **Role access**, then **Checks** | On **Role access** set what each role may do and **Save rules**. On **Checks** click **Add checks** → **Create checks for me**, choose the kinds and depth, **Preview**, then **Create drafts**. Do the items under *Left for you* by hand with **Add checks** → **Write my own**, **Copy from a flow or test case** or **Import a file**. Filter by *Needs your input* and complete those checks. Approve drafts one module at a time or all together; checks that save data need confirmation. | Approved checks | Every check to run is approved |
+| C6 | **Run the round** | **UAT Testing** | **Run N approved checks**. **Pause**, **Stop** and **Resume** are available. | Results, logs and screenshots | Every approved check has finished |
+| C7 | **Review the results** | **UAT Testing** → **Results** → **Review** | Choose a result, set priority for problems, fill in *What happened* and *Suggested action*, **Save and next**. **Rerun failed and blocked** after a fix. Open **Coverage** to see what is still untested. | Reviewed results | *Need review* is 0 |
+| C8 | **Publish and download reports** | **UAT Testing** → **Publish** | **Publish**. Download the **Validation report** and **Developer action report**. | A published round and Word reports | Published and shared |
+| C9 | **Read UAT Results** | **UAT Results** | Filter by module, result, priority or role; see workflow coverage and compare rounds. | The overall picture of the round | You know what passed and what is open |
+| C10 | **Decide findings** | **Findings** | Decide each failure or improvement as in A8. | Decided findings | *To decide* is empty |
+| ↻ | **Retest after a new build** | **UAT Testing** | **More** → **Copy for retest**, then **Map again** on **Site map** and read *Changed since the last map*. Create checks again for new screens, run the round, then **Compare with another round**. | What changed between rounds | New round reviewed |
+
+The test plan and site map are planning aids. PIOS does not yet turn plan items into checks by itself; checks are added on the **Checks** tab.
+
+---
+
 ## What to do when…
 
 | Situation | What it means | What to do |
@@ -90,6 +114,9 @@ If a website card later says **Sign-in expired**, click **Sign in again** before
 | A run says **Every write targets a QA-TEST record: failed** | The app tried to save something without `QA-TEST` in it, and PIOS stopped it | Make the record name use `{{record_name}}`, or test that step by hand |
 | The Explorer reports "nothing happened" on an empty form | The save button may simply be disabled until required fields are filled | Check by hand; only report it if no message explains what is missing |
 | Different roles see different screens | Role-based access | Make one flow per role (for example Admin, HR, Accountant) and run them in order |
+| A UAT check cannot be approved | It has an open question, a missing role or no expected result | Read the message under the check, set up the role or edit the check, then approve again |
+| **Publish** is disabled in UAT Testing | Some finished checks still need a result, or the round is running | Finish the **Review** tab so *Need review* is 0 |
+| A plan item matches the wrong screen | Matching is based on wording | Open the item on **Test plan** and choose **Use this screen**, **Set screen** or **No screen** |
 | You do not know what to do next | | Open the **Dashboard** and click the button on the path card |
 
 ---
@@ -99,4 +126,5 @@ If a website card later says **Sign-in expired**, click **Sign in again** before
 1. Dashboard: read the path card and the **End-to-End Flows** and **Exploratory Testing & Findings** lanes.
 2. Anything red: open it, re-check by hand, decide it in **Findings**.
 3. New build? Run the flows (or let the schedule do it) and compare with the last run.
-4. End of the day: download the reports that changed and share them.
+4. UAT round in progress? Open **UAT Testing** and clear the checks that need review.
+5. End of the day: download the reports that changed and share them.

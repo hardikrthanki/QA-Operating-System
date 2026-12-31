@@ -4,13 +4,14 @@ import { API, request } from '../../lib/api'
 import type { Project } from '../../lib/types'
 import { cx, severityLabel } from '../../lib/ui'
 import type { Screen } from '../Shell'
-import { bugLine, COVERAGE_LABELS, openUatWith, RESULT_LABELS, RESULT_TONES, uatFilter } from './types'
+import { bugLine, COVERAGE_LABELS, COVERAGE_TONES, openUatWith, RESULT_LABELS, RESULT_TONES, uatFilter } from './types'
 import type { UatCase, UatCoverageState, UatDetail, UatResult, UatRound } from './types'
+import { UatRoles } from './UatRoles'
+import { UatOverallView, useUatOverall } from './UatOverall'
 
-type Tab = 'checks' | 'modules' | 'coverage' | 'notes' | 'rounds'
+type Tab = 'checks' | 'roles' | 'modules' | 'coverage' | 'overall' | 'notes' | 'rounds'
 const PAGE = 40
 const RESULTS: UatResult[] = ['pass', 'fail', 'improve', 'info', 'blocked']
-const COVERAGE_TONES: Record<UatCoverageState, string> = { done: 'success', partial: 'warning', not_run: 'muted' }
 const DECIDED: Record<string, string> = { defect: 'Defect', improvement: 'Improvement', question: 'Question', not_issue: 'Not an issue' }
 
 export function UatPage({ active, notify, onNavigate }: {
@@ -24,11 +25,12 @@ export function UatPage({ active, notify, onNavigate }: {
   const [roundId, setRoundId] = useState(start?.round || '')
   const [detail, setDetail] = useState<UatDetail | null>(null)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<Tab>(start?.coverage ? 'coverage' : 'checks')
+  const [tab, setTab] = useState<Tab>(start?.overall ? 'overall' : start?.coverage ? 'coverage' : 'checks')
   const [module, setModule] = useState(start?.module || '')
   const [result, setResult] = useState<UatResult | ''>(start?.result || '')
   const [severity, setSeverity] = useState('')
-  const [role, setRole] = useState('')
+  const [role, setRole] = useState(start?.role || '')
+  const [moduleRole, setModuleRole] = useState('')
   const [search, setSearch] = useState('')
   const [shown, setShown] = useState(PAGE)
   const [coverState, setCoverState] = useState<UatCoverageState | ''>('')
@@ -49,6 +51,8 @@ export function UatPage({ active, notify, onNavigate }: {
     loadRounds().catch(err => setError(err instanceof Error ? err.message : 'Could not load UAT results'))
   }, [loadRounds])
 
+  const hasCoverage = Boolean(rounds?.some(row => row.coverage.total > 0))
+  const overall = useUatOverall(hasCoverage ? projectId : '', rounds)
   const known = Boolean(rounds?.some(row => row.id === roundId))
   useEffect(() => {
     if (!projectId || !known) { setDetail(null); return }
@@ -61,7 +65,17 @@ export function UatPage({ active, notify, onNavigate }: {
   }, [projectId, roundId, known])
 
   const cases = detail?.results.cases || []
-  const roles = useMemo(() => Array.from(new Set(cases.map(item => item.role).filter(Boolean))).sort(), [cases])
+  const roles = useMemo(() => Array.from(new Set(cases.map(item => item.role).filter(Boolean))), [cases])
+  const moduleRows = useMemo(() => {
+    const rows = new Map<string, UatRound['modules'][number]>()
+    for (const item of cases) {
+      if (moduleRole && item.role !== moduleRole) continue
+      const row = rows.get(item.module) || { module: item.module, total: 0, pass: 0, fail: 0, improve: 0, info: 0, blocked: 0 }
+      row.total += 1; row[item.result] += 1
+      rows.set(item.module, row)
+    }
+    return Array.from(rows.values())
+  }, [cases, moduleRole])
   const levels = useMemo(() => ['critical', 'high', 'medium', 'low'].filter(level => cases.some(item => item.severity === level)), [cases])
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
@@ -74,7 +88,7 @@ export function UatPage({ active, notify, onNavigate }: {
   if (!active) return <div className="empty-state panel"><h3>Choose a project first</h3><button className="primary-btn" onClick={() => onNavigate('start')}>Go to Dashboard</button></div>
 
   function clear() { setModule(''); setResult(''); setSeverity(''); setRole(''); setSearch('') }
-  function focus(nextModule: string, nextResult: UatResult | '' = '') { clear(); setModule(nextModule); setResult(nextResult); setTab('checks') }
+  function focus(nextModule: string, nextResult: UatResult | '' = '', nextRole = '') { clear(); setModule(nextModule); setResult(nextResult); setRole(nextRole); setTab('checks') }
 
   async function importFile(file: File) {
     setImporting(true)
@@ -83,7 +97,7 @@ export function UatPage({ active, notify, onNavigate }: {
       body.append('file', file)
       const row = await request<UatRound>(`/projects/${projectId}/uat`, { method: 'POST', body })
       await loadRounds()
-      clear(); setRoundId(row.id); setTab('checks'); setError('')
+      clear(); setModuleRole(''); setRoundId(row.id); setTab('checks'); setError('')
       notify(`Imported ${row.total} checks from ${row.title}.`)
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not import this file', 'error')
@@ -97,7 +111,7 @@ export function UatPage({ active, notify, onNavigate }: {
     <div className="page-heading">
       <div>
         <h2>UAT Results</h2>
-        <p>Results from testing done outside PIOS. Bugs, improvements, observations and questions go to Findings for you to decide. These results stay separate from the quality score and Release readiness.</p>
+        <p>Results published from UAT Testing or imported from testing done outside PIOS. Bugs, improvements, observations and questions go to Findings for you to decide. These results stay separate from the quality score and Release readiness.</p>
       </div>
       <input ref={picker} type="file" accept=".zip,.json" hidden aria-label="UAT results file" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(file)
@@ -112,7 +126,7 @@ export function UatPage({ active, notify, onNavigate }: {
     </div>}
 
     {rounds && rounds.length > 1 && <label className="findings-source">Round
-      <select value={roundId} onChange={event => { clear(); setRoundId(event.target.value) }}>
+      <select value={roundId} onChange={event => { clear(); setModuleRole(''); setRoundId(event.target.value) }}>
         {rounds.map(row => <option key={row.id} value={row.id}>{row.title}{row.tested_on ? ` · ${row.tested_on}` : ''}</option>)}
       </select></label>}
 
@@ -138,7 +152,7 @@ export function UatPage({ active, notify, onNavigate }: {
       </section>
 
       <div className="findings-tabs" role="tablist">
-        {([['checks', 'Checks'], ['modules', 'By module'], ['coverage', 'Workflow coverage'], ['notes', 'Questions and notes'], ...(rounds && rounds.length > 1 ? [['rounds', 'Compare rounds']] : [])] as Array<[Tab, string]>).map(([id, label]) =>
+        {([['checks', 'Checks'], ...(roles.length > 1 ? [['roles', 'By role']] : []), ['modules', 'By module'], ['coverage', 'Workflow coverage'], ...(hasCoverage ? [['overall', 'Overall coverage']] : []), ['notes', 'Questions and notes'], ...(rounds && rounds.length > 1 ? [['rounds', 'Compare rounds']] : [])] as Array<[Tab, string]>).map(([id, label]) =>
           <button key={id} role="tab" aria-selected={tab === id} className={cx('flow-chip', tab === id && 'active')} onClick={() => setTab(id)}>{label}</button>)}
       </div>
 
@@ -166,12 +180,32 @@ export function UatPage({ active, notify, onNavigate }: {
         {shown < filtered.length && <div><button className="secondary-btn" onClick={() => setShown(value => value + PAGE)}>Show more checks</button></div>}
       </>}
 
+      {tab === 'roles' && ((round.roles || []).length > 1 ? <>
+        <section className="nb-card"><UatRoles roles={round.roles || []} onOpen={(name, next) => focus('', next || '', name)} /></section>
+        <section className="nb-card uat-table-wrap"><table className="uat-table">
+          <thead><tr><th>Failed checks by module</th>{roles.map(name => <th key={name}>{name}</th>)}</tr></thead>
+          <tbody>{round.modules.filter(row => row.fail > 0).map(row => <tr key={row.module}>
+            <td><button className="uat-cell" onClick={() => focus(row.module, 'fail')}>{row.module}</button></td>
+            {roles.map(name => {
+              const failed = cases.filter(item => item.module === row.module && item.role === name && item.result === 'fail').length
+              return <td key={name}>{failed ? <button className="uat-cell uat-red" onClick={() => focus(row.module, 'fail', name)}>{failed}</button> : 0}</td>
+            })}
+          </tr>)}
+          {round.results.fail === 0 && <tr><td colSpan={roles.length + 1}>No checks failed in this round.</td></tr>}
+          </tbody>
+        </table></section>
+      </> : <div className="empty-box">This round covers only one role.</div>)}
+
+      {tab === 'modules' && roles.length > 1 && <div className="findings-tabs">
+        <button className={cx('flow-chip', !moduleRole && 'active')} onClick={() => setModuleRole('')}>All roles</button>
+        {roles.map(name => <button key={name} className={cx('flow-chip', moduleRole === name && 'active')} onClick={() => setModuleRole(name)}>{name}</button>)}
+      </div>}
       {tab === 'modules' && <section className="nb-card uat-table-wrap"><table className="uat-table">
-        <thead><tr><th>Module</th><th>Checks</th><th>Passed</th><th>Failed</th><th>Can improve</th><th>Observations</th></tr></thead>
-        <tbody>{round.modules.map(row => <tr key={row.module}>
-          <td><button className="uat-cell" onClick={() => focus(row.module)}>{row.module}</button></td>
+        <thead><tr><th>Module</th><th>Checks</th><th>Passed</th><th>Failed</th><th>Can improve</th><th>Observations</th>{round.results.blocked > 0 && <th>Blocked</th>}</tr></thead>
+        <tbody>{moduleRows.map(row => <tr key={row.module}>
+          <td><button className="uat-cell" onClick={() => focus(row.module, '', moduleRole)}>{row.module}</button></td>
           <td>{row.total}</td>
-          {(['pass', 'fail', 'improve', 'info'] as UatResult[]).map(name => <td key={name}>{row[name] ? <button className={cx('uat-cell', name === 'fail' && 'uat-red')} onClick={() => focus(row.module, name)}>{row[name]}</button> : 0}</td>)}
+          {RESULTS.filter(name => name !== 'blocked' || round.results.blocked > 0).map(name => <td key={name}>{row[name] ? <button className={cx('uat-cell', name === 'fail' && 'uat-red')} onClick={() => focus(row.module, name, moduleRole)}>{row[name]}</button> : 0}</td>)}
         </tr>)}</tbody>
       </table></section>}
 
@@ -190,6 +224,11 @@ export function UatPage({ active, notify, onNavigate }: {
           </tbody>
         </table></section>
       </>)}
+
+      {tab === 'overall' && (overall?.overall?.total ? <UatOverallView overall={overall.overall} startModule={start?.coverModule} startOpen={start?.overall} />
+        : overall?.failed ? <div className="warn-box" role="alert">Could not load the overall coverage.</div>
+        : overall ? <div className="empty-box">No round has workflow coverage yet.</div>
+        : <p className="muted">Loading overall coverage…</p>)}
 
       {tab === 'notes' && <div className="uat-notes">
         {detail.results.summary && <section className="nb-card"><h3>Summary</h3><p className="findings-detail">{detail.results.summary}</p></section>}

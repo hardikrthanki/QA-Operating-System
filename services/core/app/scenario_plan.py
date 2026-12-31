@@ -25,6 +25,10 @@ from .live_runner import MAX_STEPS, VALUE_NAME, LiveStep, LivePlan, LivePlanErro
 
 
 RECORD_NAME = re.compile(r"[A-Za-z0-9 _.-]{1,60}")
+CHECK_ACTIONS = {"compare", "rows_check", "expect_message", "expect_visible", "expect_hidden", "download", "menu_items",
+                 "expect_disabled", "expect_enabled", "must_save", "must_refuse", "must_save_once", "must_show", "must_list",
+                 "must_not_list", "must_be_empty", "must_sort", "must_page", "must_deny", "must_load", "must_fit_phone",
+                 "must_name_controls"}
 
 
 def record_code(record: str) -> str:
@@ -164,9 +168,15 @@ class ScenarioPlan(BaseModel):
             item.pop("status", None)
         # Fields added later are left out while unset, so plans approved before they existed keep their approval.
         for step in data["steps"]:
+            for key in ("stay", "as_role"):
+                if not step.get(key):
+                    step.pop(key, None)
             for action in step["actions"]:
                 if action.get("match") is None:
                     action.pop("match", None)
+                for key in ("exact", "nth", "optional"):
+                    if not action.get(key):
+                        action.pop(key, None)
         return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
     def open_items(self) -> list[str]:
@@ -175,7 +185,7 @@ class ScenarioPlan(BaseModel):
         covered = {item.step for item in self.expectations}
         # A step is also covered by its own screen checks or by data checks (API checks and comparisons).
         covered |= {step.name for step in self.steps if step.expect_text or step.forbid_text or any(
-            action.type in {"compare", "rows_check"} or (action.type == "api_check" and action.checks) for action in step.actions)}
+            action.type in CHECK_ACTIONS or (action.type == "api_check" and action.checks) for action in step.actions)}
         items += [f"Step '{step.name}' has no expected result yet" for step in self.steps if step.name not in covered]
         return items
 
@@ -374,13 +384,57 @@ def parse_text_flow(text: str, title: str | None = None, login_role: str | None 
     questions: list[str] = []
 
     def ensure_step() -> dict:
+        if pending_role:
+            raise ScenarioPlanError("After 'Switch to', open a page with 'Open /path'.")
         if not steps:
             steps.append({"name": "Step 1", "path": "/", "purpose": "Open screen", "writes_data": False, "actions": []})
         return steps[-1]
 
+    pending_role: str | None = None
+
+    def add(action: dict, writes: str | None = None) -> None:
+        step = ensure_step()
+        step["actions"].append(action)
+        if writes:
+            step["writes_data"] = True
+            data_changes.append(f"Step '{step['name']}': clicks '{writes}'")
+
     for raw in raw_lines:
         line = re.sub(r"^\d+[\.\)\-:]\s*", "", raw).strip()
         low = line.lower()
+
+        switch = re.match(r"^(?:switch to|as role:?)\s+(.+)$", line, re.I)
+        if switch:
+            pending_role = switch.group(1).strip().strip("\"'")
+            continue
+        stay = re.match(r"^(?:continue|stay)(?:\s+as\s+(.+))?$", line, re.I)
+        if stay:
+            if not steps:
+                raise ScenarioPlanError("Start with an 'Open /path' line before 'Continue'.")
+            if pending_role:
+                raise ScenarioPlanError("After 'Switch to', open a page with 'Open /path'.")
+            name = (stay.group(1) or "").strip() or f"Step {len(steps) + 1} (continued)"
+            steps.append({"name": name[:120], "path": steps[-1]["path"], "purpose": "Continue on this screen",
+                          "writes_data": False, "actions": [], "stay": True})
+            continue
+        saved_open = re.match(r"^(?:open|go to|visit|navigate to)\s+(\$\{[a-z][a-z0-9_]*\})(?:\s+(?:as|-|:)\s+(.+))?$", line, re.I)
+        if saved_open:
+            path = saved_open.group(1)
+            name = (saved_open.group(2) or "").strip() or f"Step {len(steps) + 1} ({path})"
+            steps.append({"name": name[:120], "path": path, "purpose": f"Open {path}", "writes_data": False, "actions": [],
+                          **({"as_role": pending_role} if pending_role else {})})
+            pending_role = None
+            continue
+        if low in {"expect refusal", "expect refused", "allow refusal"}:
+            ensure_step()["allow_write_errors"] = True
+            continue
+        extra = _extra_line(line)
+        if extra is not None:
+            action, writes = extra
+            add(action, writes)
+            if action["type"] in {"must_refuse", "must_save_once"}:
+                steps[-1]["allow_write_errors"] = True
+            continue
         if low.startswith("title:"):
             parsed_title = line.split(":", 1)[1].strip()
             continue
@@ -395,7 +449,9 @@ def parse_text_flow(text: str, title: str | None = None, login_role: str | None 
         if open_match:
             path = open_match.group(1).strip()
             name = (open_match.group(2) or "").strip() or f"Step {len(steps) + 1} ({path})"
-            steps.append({"name": name[:120], "path": path, "purpose": f"Open {path}", "writes_data": False, "actions": []})
+            steps.append({"name": name[:120], "path": path, "purpose": f"Open {path}", "writes_data": False, "actions": [],
+                          **({"as_role": pending_role} if pending_role else {})})
+            pending_role = None
             continue
 
         click_match = re.match(r"^(?:click|press|tap)\s+(.+)$", line, re.I)
@@ -538,10 +594,12 @@ def parse_text_flow(text: str, title: str | None = None, login_role: str | None 
             continue
 
         raise ScenarioPlanError(f"Could not understand line: '{raw}'. Start lines with Open, Click, Fill, Select, Wait, "
-                                "Writes:, Module:, Expect, Forbid, Input, Capture, Count, API, Compare or Question:.")
+                                "Writes:, Module:, Expect, Must, Forbid, Input, Capture, Count, API, Compare or Question:.")
 
     if not steps:
         raise ScenarioPlanError("Add at least one 'Open /path' line.")
+    if pending_role:
+        raise ScenarioPlanError("After 'Switch to', open a page with 'Open /path'.")
 
     any_writes = any(s["writes_data"] for s in steps)
     data = {
@@ -563,6 +621,139 @@ def parse_text_flow(text: str, title: str | None = None, login_role: str | None 
         return ScenarioPlan.model_validate(data)
     except ValidationError as exc:
         raise ScenarioPlanError(exc.errors()[0]["msg"].replace("Value error, ", "")) from exc
+
+
+def _unquote(text: str) -> str:
+    return text.strip().strip("\"'")
+
+
+def _extra_line(line: str) -> tuple[dict, str | None] | None:
+    """Lines for the wider set of actions. Returns the action and the write it implies, if any."""
+    optional = re.match(r"^(?:optionally|optional:?|if present,?)\s+(.+)$", line, re.I)
+    if optional:
+        inner = optional.group(1).strip()
+        found = _extra_line(inner)
+        if found is None:
+            click = re.match(r"^(?:click|tap)\s+(.+)$", inner, re.I)
+            fill = re.match(r"^(fill|select)\s+([^=:]+?)\s*[=:]\s*(.+)$", inner, re.I)
+            if click:
+                target = _unquote(click.group(1))
+                found = ({"type": "click", "target": target}, target if _WRITE_VERBS.search(target) else None)
+            elif fill:
+                found = ({"type": fill.group(1).lower(), "label": _unquote(fill.group(2)), "value": _unquote(fill.group(3))}, None)
+            else:
+                raise ScenarioPlanError(f"Only Click, Fill, Select, Pick, Confirm, Row and Upload can be optional (line: '{line}').")
+        return {**found[0], "optional": True}, found[1]
+
+    match = re.match(r"^click\s+exactly\s+(.+)$", line, re.I)
+    if match:
+        target = _unquote(match.group(1))
+        return {"type": "click", "target": target, "exact": True}, target if _WRITE_VERBS.search(target) else None
+    match = re.match(r"^click\s+#(\d+)\s+(.+)$", line, re.I)
+    if match:
+        target = _unquote(match.group(2))
+        return {"type": "click", "target": target, "nth": int(match.group(1))}, target if _WRITE_VERBS.search(target) else None
+    match = re.match(r"^fill\s+#(\d+)\s+([^=:]+?)\s*[=:]\s*(.+)$", line, re.I)
+    if match:
+        return {"type": "fill", "label": _unquote(match.group(2)), "value": _unquote(match.group(3)), "nth": int(match.group(1))}, None
+    match = re.match(r"^pick\s+([^=:]+?)\s*[=:]\s*(.+?)(?:\s+searching\s+(.+))?$", line, re.I)
+    if match:
+        action = {"type": "pick", "label": _unquote(match.group(1)), "value": _unquote(match.group(2))}
+        if match.group(3):
+            action["key"] = _unquote(match.group(3))
+        return action, None
+    must = _must_line(line)
+    if must:
+        return must
+    match = re.match(r"^clear\s+(?:#(\d+)\s+)?([^=:]+)$", line, re.I)
+    if match:
+        return {"type": "fill", "label": _unquote(match.group(2)), "value": "",
+                **({"nth": int(match.group(1))} if match.group(1) else {})}, None
+    match = re.match(r"^confirm\s+(.+)$", line, re.I)
+    if match:
+        target = _unquote(match.group(1))
+        return {"type": "confirm", "target": target}, target
+    match = re.match(r"^(?:in\s+)?row\s+(.+?)(?:\s*(?:->|→)\s*(.+))?$", line, re.I)
+    if match:
+        target = _unquote(match.group(2)) if match.group(2) else None
+        action = {"type": "row_click", "label": _unquote(match.group(1)), **({"target": target} if target else {})}
+        return action, target if target and _WRITE_VERBS.search(target) else None
+    match = re.match(r"^upload\s+([A-Za-z0-9][A-Za-z0-9 _.-]*?\.(?:csv|pdf|png|jpe?g|xlsx|txt))(?:\s+(?:with|using)\s+(.+))?$", line, re.I)
+    if match:
+        return {"type": "upload", "value": match.group(1), **({"target": _unquote(match.group(2))} if match.group(2) else {})}, None
+    match = re.match(r"^key\s+(\S+)$", line, re.I)
+    if match:
+        return {"type": "press", "key": match.group(1)}, None
+    match = re.match(r"^remember\s+(?:page\s+)?(?:as\s+)?([a-z][a-z0-9_]*)$", line, re.I)
+    if match:
+        return {"type": "remember_page", "save_as": match.group(1).lower()}, None
+    if re.fullmatch(r"reload(?:\s+page)?", line, re.I):
+        return {"type": "reload"}, None
+    match = re.match(r"^download\s+(.+?)(?:\s+named\s+(.+))?$", line, re.I)
+    if match:
+        return {"type": "download", "target": _unquote(match.group(1)), **({"value": _unquote(match.group(2))} if match.group(2) else {})}, None
+    match = re.match(r"^screenshot(?:\s+(.+))?$", line, re.I)
+    if match:
+        return {"type": "screenshot", **({"label": _unquote(match.group(1))} if match.group(1) else {})}, None
+    for pattern, kind in ((r"^expect\s+message\s+(.+)$", "expect_message"), (r"^expect\s+menu\s+(.+)$", "menu_items")):
+        match = re.match(pattern, line, re.I)
+        if match:
+            return {"type": kind, "value": _unquote(match.group(1))}, None
+    for pattern, kind in ((r"^expect\s+button\s+(.+)$", "expect_visible"), (r"^expect\s+no\s+button\s+(.+)$", "expect_hidden"),
+                          (r"^expect\s+disabled\s+(.+)$", "expect_disabled"), (r"^expect\s+enabled\s+(.+)$", "expect_enabled")):
+        match = re.match(pattern, line, re.I)
+        if match:
+            exact = re.match(r"^exactly\s+(.+)$", match.group(1), re.I) if kind in {"expect_visible", "expect_hidden"} else None
+            return {"type": kind, "target": _unquote(exact.group(1) if exact else match.group(1)), **({"exact": True} if exact else {})}, None
+    return None
+
+
+MUST_PLAIN = {"be saved": "must_save", "find no rows": "must_be_empty", "change page": "must_page", "refuse access": "must_deny",
+              "fit a phone": "must_fit_phone", "have named controls": "must_name_controls"}
+
+
+def _must_line(line: str) -> tuple[dict, str | None] | None:
+    """Outcome checks. Each one looks at what the website did, so no message text has to be known."""
+    match = re.match(r"^must\s+(.+)$", line, re.I)
+    if not match or re.match(r"^must\s+not\s+show\s", line, re.I):
+        return None
+    rest = match.group(1).strip()
+    if rest.lower() in MUST_PLAIN:
+        return {"type": MUST_PLAIN[rest.lower()]}, None
+    for pattern, kind in ((r"^refuse\s+(.+)$", "must_refuse"), (r"^save\s+once\s+with\s+(.+)$", "must_save_once")):
+        match = re.match(pattern, rest, re.I)
+        if match:
+            target = _unquote(match.group(1))
+            return {"type": kind, "target": target, "exact": True}, target
+    match = re.match(r"^(not\s+)?list\s+(.+?)\s+with\s+(.+)$", rest, re.I)
+    if match:
+        return {"type": "must_not_list" if match.group(1) else "must_list", "label": _unquote(match.group(2)),
+                "value": _unquote(match.group(3))}, None
+    match = re.match(r"^show\s+(.+?)(?:\s+beside\s+(.+))?$", rest, re.I)
+    if match:
+        return {"type": "must_show", "value": _unquote(match.group(1)), **({"label": _unquote(match.group(2))} if match.group(2) else {})}, None
+    match = re.match(r"^sort\s+by\s+(.+)$", rest, re.I)
+    if match:
+        return {"type": "must_sort", "label": _unquote(match.group(1))}, None
+    match = re.match(r"^load\s+in\s+(\d+)\s+seconds?$", rest, re.I)
+    if match and 1 <= int(match.group(1)) <= 10:
+        return {"type": "must_load", "ms": int(match.group(1)) * 1000}, None
+    raise ScenarioPlanError(f"Could not understand line: '{line}'. See the step commands for the 'Must' lines.")
+
+
+def _must_text(action) -> str | None:
+    plain = next((text for text, kind in MUST_PLAIN.items() if kind == action.type), None)
+    if plain:
+        return f"Must {plain}"
+    return {
+        "must_refuse": f"Must refuse {action.target}",
+        "must_save_once": f"Must save once with {action.target}",
+        "must_list": f"Must list {action.label} with {action.value}",
+        "must_not_list": f"Must not list {action.label} with {action.value}",
+        "must_show": f"Must show {action.value}" + (f" beside {action.label}" if action.label else ""),
+        "must_sort": f"Must sort by {action.label}",
+        "must_load": f"Must load in {(action.ms or 1000) // 1000} seconds",
+    }.get(action.type)
 
 
 CAPTURE_NUMBER = r"\s*(-?[^\d\s-]{0,3}\s?-?[\d,]+(?:\.\d+)?)"
@@ -596,9 +787,14 @@ def plan_to_text(plan: ScenarioPlan) -> str:
         raise ScenarioPlanError("This flow has inputs, test data or a record prefix that cannot be edited as text.")
     loose_changes = [item for item in plan.data_changes if not item.startswith("Step '")]
     for step in plan.steps:
-        if step.allow_write_errors or step.test_type != "Functional":
+        if step.test_type != "Functional":
             raise ScenarioPlanError(f"Step '{step.name}' has settings that cannot be edited as text.")
-        lines += ["", f"Open {step.path} as {step.name}"]
+        lines.append("")
+        if step.as_role:
+            lines.append(f"Switch to {step.as_role}")
+        lines.append(f"Continue as {step.name}" if step.stay else f"Open {step.path} as {step.name}")
+        if step.allow_write_errors:
+            lines.append("Expect refusal")
         if step.modules:
             lines.append(f"Module: {', '.join(step.modules)}")
         if step.writes_data:
@@ -608,6 +804,12 @@ def plan_to_text(plan: ScenarioPlan) -> str:
             loose_changes = []
             lines += [f"Writes: {item}" for item in own] or ["Writes: changes QA-TEST data"]
         for action in step.actions:
+            extra = _extra_text(action)
+            if extra is not None and not action.allow_invalid:
+                lines.append(f"Optionally {extra}" if action.optional else extra)
+                continue
+            if action.optional or action.exact or action.nth:
+                raise ScenarioPlanError(f"Step '{step.name}' has an action setting that cannot be edited as text.")
             if action.type not in _TEXT_ACTIONS or action.allow_invalid:
                 raise ScenarioPlanError(f"Step '{step.name}' uses a '{action.type}' action that cannot be edited as text.")
             if action.type == "click":
@@ -644,6 +846,54 @@ def plan_to_text(plan: ScenarioPlan) -> str:
         lines.append("")
         lines += [f"Question: {text}" for text in plan.clarifications]
     return "\n".join(lines)
+
+
+def _extra_text(action) -> str | None:
+    kind = action.type
+    if kind.startswith("must_"):
+        return _must_text(action)
+    if kind == "fill" and action.value == "" and not action.exact:
+        return "Clear " + (f"#{action.nth} " if action.nth else "") + str(action.label)
+    if kind in {"expect_visible", "expect_hidden"} and action.exact and not action.nth:
+        return f"Expect {'button' if kind == 'expect_visible' else 'no button'} exactly {action.target}"
+    if kind == "click" and action.exact and not action.nth:
+        return f"Click exactly {action.target}"
+    if kind == "click" and action.nth and not action.exact:
+        return f"Click #{action.nth} {action.target}"
+    if kind == "fill" and action.nth and not action.exact:
+        return f"Fill #{action.nth} {action.label} = {action.value}"
+    if action.exact or action.nth:
+        return None
+    if action.optional and kind == "click":
+        return f"Click {action.target}"
+    if action.optional and kind in {"fill", "select"}:
+        return f"{kind.capitalize()} {action.label} = {action.value}"
+    if kind == "pick":
+        return f"Pick {action.label} = {action.value}" + (f" searching {action.key}" if action.key else "")
+    if kind == "confirm":
+        return f"Confirm {action.target}"
+    if kind == "row_click":
+        return f"Row {action.label}" + (f" -> {action.target}" if action.target else "")
+    if kind == "upload":
+        return f"Upload {action.value}" + (f" with {action.target}" if action.target else "")
+    if kind == "press":
+        return f"Key {action.key}"
+    if kind == "remember_page":
+        return f"Remember page as {action.save_as}"
+    if kind == "reload":
+        return "Reload"
+    if kind == "download":
+        return f"Download {action.target}" + (f" named {action.value}" if action.value else "")
+    if kind == "screenshot":
+        return "Screenshot" + (f" {action.label}" if action.label else "")
+    if kind == "expect_message":
+        return f"Expect message {action.value}"
+    if kind == "menu_items":
+        return f"Expect menu {action.value}"
+    words = {"expect_visible": "button", "expect_hidden": "no button", "expect_disabled": "disabled", "expect_enabled": "enabled"}
+    if kind in words:
+        return f"Expect {words[kind]} {action.target}"
+    return None
 
 
 CHECK_OPS = ("not_equals", "not_empty", "equals", "contains", "empty", "increased_by", "unchanged", "matches_rule")

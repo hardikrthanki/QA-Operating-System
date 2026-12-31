@@ -83,3 +83,55 @@ def test_plain_json_and_project_isolation(client, created_project):
     row = _upload(client, pid, json.dumps(results).encode(), "uat.json").json()
     other = client.post("/projects", json={"name": "Other", "description": ""}).json()
     assert client.get(f"/projects/{other['id']}/uat/{row['id']}").status_code == 404
+
+
+def test_counts_by_role_including_older_rounds(client, created_project):
+    from app import models
+    from app.db import SessionFactory
+
+    pid = created_project["id"]
+    results = _results("roles")
+    results["cases"][1]["screenshots"] = []
+    for case, role in zip(results["cases"], ["Sales", "Sales", "HR", "HR"]):
+        case["role"] = role
+    row = _upload(client, pid, json.dumps(results).encode(), "uat.json").json()
+    assert [item["role"] for item in row["roles"]] == ["Sales", "HR"]
+    assert row["roles"][0]["total"] == 2 and row["roles"][0]["fail"] == 1 and row["roles"][0]["bugs"]["high"] == 1
+
+    with SessionFactory() as db:
+        stored = db.get(models.UatRound, row["id"])
+        summary = json.loads(stored.summary_json)
+        summary.pop("roles")
+        stored.summary_json = json.dumps(summary)
+        db.commit()
+    assert client.get(f"/projects/{pid}/uat").json()[0]["roles"] == row["roles"]
+    assert client.get(f"/projects/{pid}/uat/{row['id']}").json()["round"]["roles"] == row["roles"]
+
+
+def test_overall_coverage_keeps_the_best_state_of_each_step(client, created_project):
+    pid = created_project["id"]
+    assert client.get(f"/projects/{pid}/uat-coverage").json()["total"] == 0
+
+    def add(key, basis, coverage):
+        results = _results(key)
+        results.update(title=key, basis=basis, coverage=coverage)
+        results["cases"][1]["screenshots"] = []
+        assert _upload(client, pid, json.dumps(results).encode(), "uat.json").status_code == 201
+
+    add("old", "Other sheet", [{"module": "1. Other", "step": "1", "action": "X", "state": "done"}])
+    add("admin", "Workflow.xlsx", [
+        {"module": "2. Orders (Sales)", "step": "1", "action": "Create", "state": "done"},
+        {"module": "2. Orders (Sales)", "step": "2", "action": "Cancel", "state": "partial", "note": "Fails"},
+        {"module": "1. Setup", "step": "1", "action": "Start", "state": "not_run"},
+    ])
+    add("roles", "Workflow.xlsx", [
+        {"module": "2. Orders", "step": "1", "action": "Create", "state": "partial"},
+        {"module": "2. Orders", "step": "2", "action": "Cancel", "state": "done"},
+    ])
+    body = client.get(f"/projects/{pid}/uat-coverage").json()
+    assert [row["title"] for row in body["rounds"]] == ["admin", "roles"] and body["other_rounds"] == 1
+    assert (body["total"], body["done"], body["partial"], body["not_run"]) == (3, 2, 0, 1)
+    assert [row["module"] for row in body["modules"]] == ["1. Setup", "2. Orders (Sales)"]
+    cancel = body["steps"][2]
+    assert cancel["state"] == "done" and [row["round"] for row in cancel["rounds"]] == ["admin", "roles"]
+    assert client.get("/projects/missing/uat-coverage").status_code == 404

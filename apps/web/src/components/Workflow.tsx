@@ -2,22 +2,26 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, CheckCircle2, ListChecks, ShieldCheck, Sun } from 'lucide-react'
 import type { Project, ProjectSummary, TestingPath } from '../lib/types'
 import { cx, testingPath } from '../lib/ui'
-import { DAILY_ROUTINE, GOLDEN_RULES, PATH_LABEL, PATH_STEPS, TROUBLESHOOTING } from '../lib/testingGuide'
+import { DAILY_ROUTINE, GOLDEN_RULES, PATH_LABEL, PATH_STEPS, TROUBLESHOOTING, UAT_LABEL, UAT_STEPS, clearUatGuideRequest, uatGuideRequested } from '../lib/testingGuide'
 import type { Screen } from './Shell'
 
 const screenName: Partial<Record<Screen, string>> = {
   setup: 'Settings', review: 'Requirements → Document', requirements: 'Requirements → Requirements',
   scenarios: 'Requirements → Test design', cases: 'Run Tests', explore: 'Explore', flows: 'End-to-End Flows',
-  findings: 'Findings', reports: 'Reports', release: 'Release',
+  findings: 'Findings', reports: 'Reports', release: 'Release', uattest: 'UAT Testing', uat: 'UAT Results',
 }
+
+type GuideTab = TestingPath | 'uat'
 
 export function Workflow({ active, summary, onNavigate }: { active: Project | null; summary: ProjectSummary | null; onNavigate: (screen: Screen) => void }) {
   const projectPath = testingPath(active, summary)
-  const [path, setPath] = useState<TestingPath>(projectPath)
+  const [path, setPath] = useState<GuideTab>(() => uatGuideRequested() ? 'uat' : projectPath)
 
-  useEffect(() => { setPath(projectPath) }, [projectPath, active?.id])
+  useEffect(() => { setPath(current => current === 'uat' ? current : projectPath) }, [projectPath, active?.id])
+  useEffect(() => () => clearUatGuideRequest(), [])
 
-  const steps = PATH_STEPS[path]
+  const steps = path === 'uat' ? UAT_STEPS : PATH_STEPS[path]
+  const label = path === 'uat' ? UAT_LABEL : PATH_LABEL[path]
 
   return <div className="wf-page">
     <div className="page-heading">
@@ -32,9 +36,13 @@ export function Workflow({ active, summary, onNavigate }: { active: Project | nu
         className={cx('wf-path-tab', path === id && 'active')} onClick={() => setPath(id)}>
         {PATH_LABEL[id]}{id === projectPath && <span className="count-chip">your project</span>}
       </button>)}
+      <button type="button" role="tab" aria-selected={path === 'uat'}
+        className={cx('wf-path-tab', path === 'uat' && 'active')} onClick={() => setPath('uat')}>{UAT_LABEL}</button>
     </div>
 
-    <ol className="wf-timeline" aria-label={`${PATH_LABEL[path]} steps`}>
+    {path === 'uat' && <p className="muted">Use UAT Testing for a full acceptance round across modules and roles. It works on both project paths. PIOS reads your document, maps the website and drafts the checks. You approve them before they run.</p>}
+
+    <ol className="wf-timeline" aria-label={`${label} steps`}>
       {steps.map((step, index) => <li key={step.id}>
         <div className="wf-marker" aria-hidden="true">{index + 1}</div>
         <article className="wf-card">

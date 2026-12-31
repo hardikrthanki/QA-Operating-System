@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { HelpCircle, X } from 'lucide-react'
 import type { Screen } from './Shell'
 import type { TestingPath } from '../lib/types'
-import { PATH_LABEL, nextStepAfter, stepsForScreen, troubleshootingFor } from '../lib/testingGuide'
+import { PATH_LABEL, UAT_LABEL, nextStepAfter, requestUatGuide, stepsForScreen, troubleshootingFor, usesUatSteps } from '../lib/testingGuide'
 
 type GuideEntry = {
   about: string
@@ -56,13 +56,18 @@ const SCREEN_GUIDES: Record<Screen, GuideEntry> = {
     action: 'Choose the website and how to sign in, then Start exploring. Confirm or dismiss its findings, and create starter flows from the screen map.',
     outcome: 'A screen map that End-to-End Flows use for real names, draft starter flows to review, and confirmed findings that can later become defects.',
   },
+  uattest: {
+    about: 'Run a full acceptance testing round inside PIOS, across modules and roles.',
+    action: 'Follow the Next line. Prepare: build a test plan, map the website and set what each role may do. Checks: create the checks, approve them and run them. Roles and the test website are under Setup. Review the results that need you, then publish the round.',
+    outcome: 'A reviewed UAT round in UAT Results, findings to decide, and validation and developer action reports.',
+  },
   uat: {
-    about: 'Results from UAT testing done outside PIOS: every check, its outcome and screenshots, plus workflow coverage.',
-    action: 'Import a UAT results file, then filter the checks by module, result, priority or role. Click a check to see its steps and screenshots.',
+    about: 'Results from UAT Testing rounds and imported UAT files: every check, its outcome and screenshots, plus workflow coverage.',
+    action: 'Open a round published from UAT Testing, or import a UAT results file. Filter the checks by module, result, priority or role. Click a check to see its steps and screenshots.',
     outcome: 'Bugs, improvements, observations and questions appear in Findings for you to decide. The quality score and Release readiness stay unchanged.',
   },
   findings: {
-    about: 'One list of what was found: failed flow steps, usability findings, confirmed Explorer findings, failed test runs and imported UAT findings.',
+    about: 'One list of what was found: failed flow steps, usability findings, confirmed Explorer findings, failed test runs and UAT findings.',
     action: 'For each finding pick a severity and decide: Defect, Improvement, Question, or Not an issue (with the reason). PIOS highlights its suggestion; you decide.',
     outcome: 'Decided findings are kept with their evidence, even after a newer run, and feed the reports for developers, the product owner and the client.',
   },
@@ -150,14 +155,20 @@ export function ScreenGuide({ screen, path, onNavigate }: { screen: Screen; path
         <strong>How this screen works</strong>
         <button type="button" className="icon-btn" aria-label="Close guide" onClick={() => setOpen(false)}><X size={14} /></button>
       </div>
-      <p className="guide-path">{PATH_LABEL[path]}</p>
+      <p className="guide-path">{usesUatSteps(screen) ? UAT_LABEL : PATH_LABEL[path]}</p>
       {here.length > 0 && <div className="guide-steps">
         <h4>Your steps on this screen</h4>
-        {here.map(({ step, number, total }) => <div key={step.id} className="guide-step">
-          <b>Step {number} of {total}: {step.title}</b>
-          <ul>{step.do.map(item => <li key={item}>{item}</li>)}</ul>
-          <small><span>Done when:</span> {step.doneWhen}</small>
-        </div>)}
+        {here.map(({ step, number, total }) => here.length > 4
+          ? <details key={step.id} className="guide-step guide-step-fold">
+            <summary><b>Step {number} of {total}: {step.title}</b></summary>
+            <ul>{step.do.map(item => <li key={item}>{item}</li>)}</ul>
+            <small><span>Done when:</span> {step.doneWhen}</small>
+          </details>
+          : <div key={step.id} className="guide-step">
+            <b>Step {number} of {total}: {step.title}</b>
+            <ul>{step.do.map(item => <li key={item}>{item}</li>)}</ul>
+            <small><span>Done when:</span> {step.doneWhen}</small>
+          </div>)}
       </div>}
       <dl className="guide-list">
         <div><dt>What this is</dt><dd>{guide.about}</dd></div>
@@ -170,7 +181,7 @@ export function ScreenGuide({ screen, path, onNavigate }: { screen: Screen; path
       </div>}
       <div className="guide-actions">
         {next && <button type="button" className="primary-btn" onClick={() => { setOpen(false); onNavigate(next.screen) }}>Next: {next.title}</button>}
-        <button type="button" className="secondary-btn" onClick={() => { setOpen(false); onNavigate('workflow') }}>Open full testing guide</button>
+        <button type="button" className="secondary-btn" onClick={() => { setOpen(false); if (usesUatSteps(screen)) requestUatGuide(); onNavigate('workflow') }}>Open full testing guide</button>
       </div>
     </div>}
   </div>

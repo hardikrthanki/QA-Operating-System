@@ -11,6 +11,8 @@ import { LoadingPanel } from './Scan'
 import { ProjectPath } from './ProjectPath'
 import { bugLine, openUatWith } from './uat/types'
 import type { UatFilter, UatRound } from './uat/types'
+import { UatRoles } from './uat/UatRoles'
+import { UatOverallCard, useUatOverall } from './uat/UatOverall'
 
 const ACTIVITY_LIMIT = 40
 
@@ -73,8 +75,9 @@ export function Overview({ active, projects, projectsReady, creating, setCreatin
   const [detail, setDetail] = useState<DashboardProjectDetail | null>(null)
   const [explored, setExplored] = useState<{ explored_at: string | null; screens: unknown[] } | null>(null)
   const [findingsSummary, setFindingsSummary] = useState<FindingsSummary | null>(null)
-  const [uat, setUat] = useState<{ projectId: string; round: UatRound } | null>(null)
+  const [uat, setUat] = useState<{ projectId: string; rounds: UatRound[] } | null>(null)
   const findingsOpen = findingsSummary?.counts.open ?? null
+  const overall = useUatOverall(uat && uat.projectId === active?.id ? uat.projectId : '', uat)?.overall
 
   const load = useCallback(async () => {
     if (!active) { setAudit([]); setDetail(null); setExplored(null); setFindingsSummary(null); setUat(null); return }
@@ -85,7 +88,7 @@ export function Overview({ active, projects, projectsReady, creating, setCreatin
       request<FindingsSummary>(`/projects/${active.id}/findings`).catch(() => null),
       request<UatRound[]>(`/projects/${active.id}/uat`).catch(() => [] as UatRound[]),
     ])
-    setUat(rounds[0] ? { projectId: active.id, round: rounds[0] } : null)
+    setUat(rounds[0] ? { projectId: active.id, rounds } : null)
     setAudit(auditRows.slice(0, ACTIVITY_LIMIT)); setDetail(detailRow); setExplored(context); setFindingsSummary(findings)
   }, [active])
 
@@ -155,7 +158,9 @@ export function Overview({ active, projects, projectsReady, creating, setCreatin
       exploredAt={explored?.explored_at ?? null} screensKnown={explored?.screens.length ?? 0} flows={detail?.flows} findingsOpen={findingsOpen}
       onNavigate={onNavigate} onRunQa={onRunQa} onSwitchPath={(path, then) => void switchPath(path, then)} />}
     {active && !creating && !summary && <LoadingPanel title="Loading project status" detail="Reading the saved counts." />}
-    {active && !creating && summary && uat?.projectId === active.id && <UatCard round={uat.round} onNavigate={onNavigate} />}
+    {active && !creating && summary && uat?.projectId === active.id && overall && overall.total > 0 && <UatOverallCard overall={overall}
+      onOpen={coverModule => { openUatWith({ round: overall.rounds[overall.rounds.length - 1].id, overall: true, coverModule }); onNavigate('uat') }} />}
+    {active && !creating && summary && uat?.projectId === active.id && <UatCard key={active.id} rounds={uat.rounds} onNavigate={onNavigate} />}
     {active && !creating && summary && <Body summary={summary} detail={detail} audit={audit} suggestions={suggestions} explored={explored} findingsSummary={findingsSummary} onNavigate={onNavigate} />}
   </div>
 }
@@ -296,7 +301,10 @@ function Body({ summary, detail, audit, suggestions, explored, findingsSummary, 
   </>
 }
 
-function UatCard({ round, onNavigate }: { round: UatRound; onNavigate: (screen: Screen) => void }) {
+function UatCard({ rounds, onNavigate }: { rounds: UatRound[]; onNavigate: (screen: Screen) => void }) {
+  const [picked, setPicked] = useState('')
+  const round = rounds.find(row => row.id === picked) || rounds[0]
+  const roles = round.roles || []
   const open = (filter: Omit<UatFilter, 'round'> = {}) => { openUatWith({ round: round.id, ...filter }); onNavigate('uat') }
   const worst = round.modules.filter(row => row.fail > 0).sort((a, b) => b.fail - a.fail).slice(0, 4)
   const stats: Array<{ key: 'pass' | 'fail' | 'improve' | 'info'; icon: LucideIcon; tone: string; label: string; title: string }> = [
@@ -310,12 +318,19 @@ function UatCard({ round, onNavigate }: { round: UatRound; onNavigate: (screen: 
       <h3><ClipboardList size={17} className="nb-head-icon tone-cyan" />UAT Results · {round.title}</h3>
       {round.tested_on && <span className="nb-chip"><Clock size={13} />Tested {round.tested_on}</span>}
     </div>
+    {rounds.length > 1 && <div className="uat-rounds" role="tablist" aria-label="UAT rounds">
+      {rounds.map(row => <button key={row.id} type="button" role="tab" aria-selected={row.id === round.id} className={cx('flow-chip', row.id === round.id && 'active')} onClick={() => setPicked(row.id)}>{row.title}</button>)}
+    </div>}
     <div className="nb-stats uat-stats">
       <button type="button" className="uat-stat" onClick={() => open()}><Stat icon={ClipboardList} tone="violet" value={num(round.total)} label="checks run" title="All checks in this round" /></button>
       {stats.map(stat => <button key={stat.key} type="button" className="uat-stat" onClick={() => open({ result: stat.key })}><Stat icon={stat.icon} tone={stat.tone} value={num(round.results[stat.key])} label={stat.label} title={stat.title} /></button>)}
       {round.coverage.total > 0 && <button type="button" className="uat-stat" onClick={() => open({ coverage: true })}><Stat icon={Target} tone="blue" value={num(round.coverage.done)} total={num(round.coverage.total)} label="workflow steps done" title="Workflow steps fully checked" /></button>}
     </div>
     <p className="uat-line"><b>Bugs by priority:</b> {bugLine(round)}</p>
+    {roles.length > 1 && <>
+      <p className="uat-role-title">Results by role</p>
+      <UatRoles roles={roles} onOpen={(role, result) => open({ role, result })} />
+    </>}
     {worst.length > 0 && <div className="uat-worst">
       <b>Most failures:</b>
       {worst.map(row => <button key={row.module} type="button" className="flow-chip" onClick={() => open({ module: row.module, result: 'fail' })}>{row.module} <small>{row.fail}</small></button>)}

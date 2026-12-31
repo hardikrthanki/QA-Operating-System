@@ -58,9 +58,11 @@ export function FindingsPage({ active, notify, onNavigate }: {
 
   const [kind, setKind] = useState('')
   const [shown, setShown] = useState(PAGE)
+  const [uatRound, setUatRound] = useState('')
+  const [role, setRole] = useState('')
 
   useEffect(() => { void load() }, [load])
-  useEffect(() => { setShown(PAGE) }, [tab, source, kind, projectId])
+  useEffect(() => { setShown(PAGE) }, [tab, source, kind, uatRound, role, projectId])
 
   if (!active) return <div className="empty-state panel"><h3>Choose a project first</h3><button className="primary-btn" onClick={() => onNavigate('start')}>Go to Dashboard</button></div>
 
@@ -79,8 +81,12 @@ export function FindingsPage({ active, notify, onNavigate }: {
     } finally { setSaving(null) }
   }
 
-  const items = (inbox?.items || []).filter(item => (tab === 'open' ? !item.decision : item.decision?.decision === tab) && (source === 'all' || item.source === source) && (tab !== 'open' || !kind || item.suggested === kind))
+  const items = (inbox?.items || []).filter(item => (tab === 'open' ? !item.decision : item.decision?.decision === tab) && (source === 'all' || item.source === source) && (tab !== 'open' || !kind || item.suggested === kind)
+    && (!uatRound || item.evidence.uat_round === uatRound) && (!role || item.evidence.role === role))
   const sources = Array.from(new Set((inbox?.items || []).map(item => item.source)))
+  const uatItems = (inbox?.items || []).filter(item => item.source === 'uat')
+  const uatRounds = Array.from(new Set(uatItems.map(item => item.evidence.uat_round).filter((name): name is string => typeof name === 'string' && Boolean(name))))
+  const roles = Array.from(new Set(uatItems.filter(item => !uatRound || item.evidence.uat_round === uatRound).map(item => item.evidence.role).filter((name): name is string => typeof name === 'string' && Boolean(name)))).sort()
 
   return <div className="page-stack findings-page">
     <div className="page-heading"><div>
@@ -103,6 +109,14 @@ export function FindingsPage({ active, notify, onNavigate }: {
       {tab === 'open' && sources.includes('uat') && <label className="findings-source">Suggested
         <select value={kind} onChange={event => setKind(event.target.value)}>
           <option value="">All</option><option value="defect">Defects</option><option value="improvement">Improvements</option><option value="question">Questions and observations</option>
+        </select></label>}
+      {uatRounds.length > 1 && <label className="findings-source">UAT round
+        <select value={uatRound} onChange={event => { setUatRound(event.target.value); setRole('') }}>
+          <option value="">All</option>{uatRounds.map(name => <option key={name} value={name}>{name}</option>)}
+        </select></label>}
+      {(roles.length > 1 || role) && <label className="findings-source">Role
+        <select value={role} onChange={event => setRole(event.target.value)}>
+          <option value="">All roles</option>{roles.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>}
       {sources.length > 1 && <label className="findings-source">Source
         <select value={source} onChange={event => setSource(event.target.value as Source | 'all')}>
@@ -130,6 +144,8 @@ export function FindingsPage({ active, notify, onNavigate }: {
             {!item.still_seen && <small className="muted">· not seen in the latest run</small>}
             {typeof item.evidence.flow === 'string' && <small className="muted">· {item.evidence.flow}</small>}
             {typeof item.evidence.case_ref === 'string' && <small className="muted">· {item.evidence.case_ref}</small>}
+            {item.source === 'uat' && typeof item.evidence.role === 'string' && <small className="muted">· {item.evidence.role}</small>}
+            {item.source === 'uat' && uatRounds.length > 1 && typeof item.evidence.uat_round === 'string' && <small className="muted">· {item.evidence.uat_round}</small>}
           </div>
           <b className="findings-title">{item.title}</b>
           {item.detail && <p className="findings-detail">{item.detail}</p>}

@@ -334,6 +334,48 @@ class UatRound(Base):
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class UatTestRound(Base):
+    """A UAT Testing round built and run inside PIOS."""
+    __tablename__ = "uat_test_rounds"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    environment_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    # scope, basis, viewport, location, workflow coverage steps and notes
+    settings_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    # record name, created record ids and saved values carried between checks
+    state_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    published_round_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class UatTestCheck(Base):
+    """One check in a UAT Testing round, with its approval, latest run and review."""
+    __tablename__ = "uat_test_checks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    round_id: Mapped[str] = mapped_column(
+        ForeignKey("uat_test_rounds.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ref: Mapped[str] = mapped_column(String(40), nullable=False)
+    definition_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    approval_status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    approved_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    run_status: Mapped[str] = mapped_column(String(20), nullable=False, default="not_run")
+    run_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    review_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 # SQLite provides a second line of defense for records that represent evidence.
 # These tables are append-only: even an accidental ORM update/delete is rejected.
 from sqlalchemy import DDL, event

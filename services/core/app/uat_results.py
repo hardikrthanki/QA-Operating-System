@@ -185,6 +185,101 @@ def finding_kind(case: dict) -> str | None:
     return None
 
 
+def role_counts(cases: list[dict]) -> list[dict]:
+    """Counts per role, in the order the roles first appear in the file."""
+    roles: dict[str, dict] = {}
+    for case in cases:
+        role = case.get("role") or ""
+        if not role:
+            continue
+        row = roles.setdefault(role, {"role": role, "total": 0, **{name: 0 for name in RESULTS},
+                                      "bugs": {name: 0 for name in (*SEVERITIES, "unrated")}})
+        row["total"] += 1
+        row[case["result"]] += 1
+        if case["result"] == "fail":
+            row["bugs"][case.get("severity") or "unrated"] += 1
+    return list(roles.values())
+
+
+COVERAGE_RANK = {"not_run": 0, "partial": 1, "done": 2}
+
+
+def _plain(text: str) -> str:
+    text = re.sub(r"\([^)]*\)", " ", text.lower())
+    return " ".join(re.findall(r"[a-z0-9]+", text))
+
+
+def _module_key(module: str) -> str:
+    """Numbered modules match on their number, so "2. Organisation" and "2. Organisation (Branches)" are one."""
+    numbered = re.match(r"\s*(\d+)\s*[.):-]", module)
+    return f"#{int(numbered.group(1))}" if numbered else _plain(module) or module.lower()
+
+
+def _step_key(step: dict) -> str:
+    number = (step.get("step") or "").strip().rstrip(".").lower()
+    if number:
+        return str(int(number)) if number.isdecimal() else number
+    return _plain(step.get("action") or "")
+
+
+def overall_coverage(rounds: list[dict]) -> dict:
+    """Workflow coverage across rounds, given oldest first as {id, title, basis, coverage}.
+
+    Only rounds that share the newest round's basis are combined. Each step keeps its best state.
+    """
+    rounds = [row for row in rounds if row.get("coverage")]
+    if not rounds:
+        return {"basis": "", "rounds": [], "other_rounds": 0, "total": 0, **{name: 0 for name in COVERAGE},
+                "modules": [], "steps": []}
+    basis = (rounds[-1].get("basis") or "").strip()
+    used = [row for row in rounds if (row.get("basis") or "").strip().lower() == basis.lower()]
+    modules: dict[str, str] = {}
+    steps: dict[tuple[str, str, int], dict] = {}
+    for row in used:
+        repeats: Counter = Counter()
+        for step in row["coverage"]:
+            module = _module_key(step["module"])
+            modules.setdefault(module, step["module"])
+            base = (module, _step_key(step))
+            key = (*base, repeats[base])
+            repeats[base] += 1
+            seen = {"round_id": row["id"], "round": row["title"], "state": step["state"], "note": step.get("note") or ""}
+            entry = steps.get(key)
+            if entry is None:
+                steps[key] = {"module": modules[module], "step": step.get("step") or "", "action": step.get("action") or "",
+                              "state": step["state"], "rounds": [seen]}
+                continue
+            entry["rounds"].append(seen)
+            if COVERAGE_RANK[step["state"]] > COVERAGE_RANK[entry["state"]]:
+                entry["state"] = step["state"]
+
+    module_index = {module: index for index, module in enumerate(modules)}
+    step_index = {key: index for index, key in enumerate(steps)}
+
+    def order(key: tuple[str, str, int]):
+        module, step, repeat = key
+        module_at = (0, int(module[1:])) if module.startswith("#") else (1, module_index[module])
+        step_at = (0, int(step)) if step.isdecimal() else (1, step_index[key])
+        return module_at, step_at, repeat
+
+    ordered = [steps[key] for key in sorted(steps, key=order)]
+    by_module: dict[str, dict] = {}
+    for entry in ordered:
+        line = by_module.setdefault(entry["module"], {"module": entry["module"], "total": 0, **{name: 0 for name in COVERAGE}})
+        line["total"] += 1
+        line[entry["state"]] += 1
+    counts = Counter(entry["state"] for entry in ordered)
+    return {
+        "basis": basis,
+        "rounds": [{"id": row["id"], "title": row["title"], "total": len(row["coverage"]),
+                    "done": sum(step["state"] == "done" for step in row["coverage"])} for row in used],
+        "other_rounds": len(rounds) - len(used),
+        "total": len(ordered), **{name: counts[name] for name in COVERAGE},
+        "modules": list(by_module.values()),
+        "steps": ordered,
+    }
+
+
 def summarize(results: dict) -> dict:
     cases = results["cases"]
     counts = Counter(case["result"] for case in cases)
@@ -208,4 +303,5 @@ def summarize(results: dict) -> dict:
             "questions": len(results["questions"]),
         },
         "modules": list(modules.values()),
+        "roles": role_counts(cases),
     }

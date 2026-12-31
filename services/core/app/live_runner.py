@@ -10,6 +10,7 @@ project's test profile (project_profile.py); a rule check with no defined expect
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,11 @@ DESTRUCTIVE_TARGET = re.compile(r"\b(delete|remove|suspend|purge|deactivate|arch
 
 
 UPLOAD_DIR = REPO_ROOT / "runtime_data" / "qa_work" / "uploads"
+UPLOAD_TYPES = {".csv", ".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".txt"}
+UPLOAD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,120}")
+# Only variables set aside for testing can be typed into a page.
+SECRET_VALUE = re.compile(r"env:QA_OS_TEST_[A-Z0-9_]{1,50}")
+SAVED_REF = re.compile(r"\$\{([a-z][a-z0-9_]{0,39})\}")
 FIELD_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,9}")
 VALUE_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
@@ -80,7 +86,12 @@ class DataCheck(BaseModel):
 
 class LiveAction(BaseModel):
     type: Literal["click", "fill", "select", "upload", "expect_disabled", "expect_enabled", "press", "wait",
-                  "api_check", "capture_text", "compare", "rows_check", "count_rows"]
+                  "api_check", "capture_text", "compare", "rows_check", "count_rows",
+                  "pick", "confirm", "row_click", "expect_message", "expect_visible", "expect_hidden",
+                  "remember_page", "reload", "download", "screenshot", "menu_items",
+                  # Outcome checks written as "Must ..." lines.
+                  "must_save", "must_refuse", "must_save_once", "must_show", "must_list", "must_not_list",
+                  "must_be_empty", "must_sort", "must_page", "must_deny", "must_load", "must_fit_phone", "must_name_controls"]
     target: str | None = Field(default=None, max_length=120)
     label: str | None = Field(default=None, max_length=120)
     value: str | None = Field(default=None, max_length=300)
@@ -96,9 +107,41 @@ class LiveAction(BaseModel):
     save_as: str | None = Field(default=None, max_length=40)
     # rows_check: every visible row of the list on screen has value in column label (contains, or equals the whole cell).
     match: Literal["contains", "equals"] | None = None
+    # exact: the control's whole name must match. nth: which of several matches (1 is the first).
+    exact: bool = False
+    nth: int | None = Field(default=None, ge=1, le=50)
+    # optional: when the control is missing the action is skipped instead of failing the step.
+    optional: bool = False
 
     @model_validator(mode="after")
     def _data_actions(self) -> "LiveAction":
+        if self.type == "pick":
+            if not (self.label or "").strip() or not (self.value or "").strip():
+                raise ValueError("pick needs label (the dropdown) and value (the option)")
+        elif self.type == "row_click":
+            if not (self.label or "").strip():
+                raise ValueError("row_click needs label (text in the row)")
+        elif self.type in {"must_list", "must_not_list"}:
+            if not (self.label or "").strip() or not (self.value or "").strip():
+                raise ValueError(f"{self.type} needs label (text in the row) and value (what the row shows)")
+        elif self.type == "must_show":
+            if not (self.value or "").strip():
+                raise ValueError("must_show needs value (what the screen shows)")
+        elif self.type == "must_sort":
+            if not (self.label or "").strip():
+                raise ValueError("must_sort needs label (the column)")
+        elif self.type in {"confirm", "expect_visible", "expect_hidden", "download", "must_refuse", "must_save_once"}:
+            if not (self.target or "").strip():
+                raise ValueError(f"{self.type} needs target (the control's name)")
+        elif self.type == "expect_message":
+            if not (self.value or "").strip():
+                raise ValueError("expect_message needs value (the message text)")
+        elif self.type == "remember_page":
+            if not self.save_as or not VALUE_NAME.fullmatch(self.save_as):
+                raise ValueError("remember_page needs save_as (lowercase name)")
+        elif self.type == "menu_items":
+            if not (self.value or "").strip():
+                raise ValueError("menu_items needs value (comma-separated menu items)")
         if self.type == "rows_check":
             if not (self.label or "").strip() or not (self.value or "").strip():
                 raise ValueError("rows_check needs label (the column) and value (the text every row must show)")
@@ -133,19 +176,22 @@ class LiveAction(BaseModel):
     @model_validator(mode="after")
     def _upload_file(self) -> "LiveAction":
         if self.type == "fill" and (self.value or "").startswith("env:"):
-            if not re.fullmatch(r"env:[A-Z][A-Z0-9_]{2,60}", self.value):
-                raise ValueError("A secret value must name an environment variable, for example env:QA_OS_TEST_LOGIN_PASSWORD")
+            if not SECRET_VALUE.fullmatch(self.value):
+                raise ValueError("A secret value must name a test environment variable starting with QA_OS_TEST_, "
+                                 "for example env:QA_OS_TEST_LOGIN_PASSWORD")
             return self
         if self.type != "upload":
             return self
         if not self.value:
             raise ValueError("Upload needs a file name from the QA upload folder")
-        target = (UPLOAD_DIR / self.value).resolve()
-        if target.parent != UPLOAD_DIR.resolve() or target.suffix.lower() != ".csv":
-            raise ValueError("Upload may only use a .csv file from runtime_data/qa_work/uploads")
-        if not target.is_file():
-            raise ValueError(f"Upload file {self.value} was not found")
-        self.value = str(target)
+        name = self.value.strip()
+        legacy = Path(name)
+        if legacy.is_absolute() and legacy.parent.resolve() == UPLOAD_DIR.resolve():
+            name = legacy.name
+        if not UPLOAD_NAME.fullmatch(name) or ".." in name or Path(name).suffix.lower() not in UPLOAD_TYPES:
+            raise ValueError("Upload needs a plain file name of type CSV, PDF, PNG, JPG, XLSX or TXT from the upload folder")
+        # The file itself is looked up when the plan runs, in the project's upload folder.
+        self.value = name
         return self
 
 
@@ -159,11 +205,17 @@ class LiveStep(BaseModel):
     actions: list[LiveAction] = Field(default_factory=list, max_length=25)
     expect_text: list[str] = Field(default_factory=list, max_length=20)
     forbid_text: list[str] = Field(default_factory=list, max_length=20)
+    # stay: carry on from the screen the previous step left open instead of loading path again.
+    stay: bool = False
+    # as_role: switch to this role before the step (UAT Testing rounds only).
+    as_role: str | None = Field(default=None, max_length=60)
 
     @field_validator("path")
     @classmethod
     def _same_site(cls, value: str) -> str:
         value = value.strip()
+        if SAVED_REF.fullmatch(value):
+            return value
         if not value.startswith("/") or value.startswith("//") or "://" in value or "\\" in value:
             raise ValueError("Path must start with / and stay on this site, for example /organisation/masters/zones")
         return value
@@ -230,6 +282,8 @@ class LivePlan(BaseModel):
         value = value.strip()
         if not PREFIX_PATTERN.fullmatch(value):
             raise ValueError("Record prefix must start with a letter and use only letters, digits, hyphens or underscores (2-24 chars)")
+        if not value.upper().startswith("QA-TEST"):
+            raise ValueError("Record prefix must start with QA-TEST so only test records are created or changed")
         return value
 
     @field_validator("login_role")
@@ -260,7 +314,12 @@ class LivePlan(BaseModel):
             # click after a destructive click on a prefixed record in the same step.
             armed = False
             for action in step.actions:
-                if action.type != "click" or not action.target:
+                if action.type == "row_click" and action.target and DESTRUCTIVE_TARGET.search(action.target):
+                    if self.record_prefix.lower() not in (action.label or "").lower():
+                        raise ValueError(f"Refused destructive click '{action.target}': only records with prefix {self.record_prefix} may be modified")
+                    armed = True
+                    continue
+                if action.type not in {"click", "confirm", "must_refuse", "must_save_once"} or not action.target:
                     continue
                 if DESTRUCTIVE_TARGET.search(action.target):
                     if self.record_prefix.lower() in action.target.lower():
@@ -316,6 +375,41 @@ class LiveOutcome:
     steps: list[dict] = field(default_factory=list)
     # What the request guard saw: {sign_in_writes, allowed_writes, allowed_write_urls, blocked_writes, blocked_unmarked, blocked_offsite}
     network: dict | None = None
+    # Round state carried between UAT checks: created record ids, saved values and the data changes made.
+    created_ids: list[str] = field(default_factory=list)
+    values: dict = field(default_factory=dict)
+    changes: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class RoundContext:
+    """Extra settings for a check inside a UAT Testing round. Ordinary Live QA runs pass none."""
+    role: str | None = None
+    # role name -> {"kind": "credential" | "demo" | "session" | "none", "account": str}
+    roles: dict[str, dict] = field(default_factory=dict)
+    created_ids: list[str] = field(default_factory=list)
+    values: dict = field(default_factory=dict)
+    # [{"method": "POST", "path": "/api/x", "role": "Sales"}] approved for this check only.
+    write_exceptions: list[dict] = field(default_factory=list)
+    linked_creates: bool = False
+    viewport: tuple[int, int] | None = None
+    location: tuple[float, float] | None = None
+    upload_dir: Path | None = None
+    # Folder holding one storage state per role, so the next check of the same role skips sign-in.
+    session_dir: Path | None = None
+    saved_session: Path | None = None
+    # Address of a browser kept open between checks. Without it, each check starts its own browser.
+    browser_ws: str | None = None
+
+
+def _upload_path(name: str, folder: Path | None) -> Path | None:
+    for base in (folder, UPLOAD_DIR):
+        if base is None:
+            continue
+        target = (base / name).resolve()
+        if target.parent == base.resolve() and target.is_file():
+            return target
+    return None
 
 
 def _blocked(header: list[str], message: str) -> LiveOutcome:
@@ -401,7 +495,7 @@ def apply_profile(plan: LivePlan, profile: TestProfile | None) -> LivePlan:
 
 def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: LivePlan, credentials: dict[str, str],
                   profile: TestProfile | None = None, should_stop: Callable[[], bool] = lambda: False,
-                  storage_state: Path | None = None) -> LiveOutcome:
+                  storage_state: Path | None = None, round_context: RoundContext | None = None) -> LiveOutcome:
     plan = apply_profile(plan, profile)
     sandbox_origins = profile.sandbox_origins if profile else []
     mode_label = "read-only (write requests are blocked after sign-in)" if plan.mode == "read_only" else f"full (created records use prefix {plan.record_prefix})"
@@ -427,6 +521,54 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
         if not login_user or not login_pass:
             return _blocked(header, f"No saved credential for role {plan.login_role}. Add one named {plan.login_role} under Credentials.")
 
+    steps_out = [step.model_dump() for step in plan.steps]
+    for step in steps_out:
+        for action in step["actions"]:
+            if action["type"] == "upload":
+                found = _upload_path(action["value"], round_context.upload_dir if round_context else None)
+                if found is None:
+                    return _blocked(header, f"Upload file {action['value']} was not found in the upload folder.")
+                action["value"] = str(found)
+        if step.get("as_role") and round_context is None:
+            return _blocked(header, "Switching roles inside a flow is available only in UAT Testing.")
+
+    round_plan: dict = {}
+    role_secrets: dict[str, dict] = {}
+    if round_context is not None:
+        used = [round_context.role] if round_context.role else []
+        used += [step["as_role"] for step in steps_out if step.get("as_role")]
+        roles_out = {}
+        for name in dict.fromkeys(used):
+            role = round_context.roles.get(name)
+            if role is None:
+                return _blocked(header, f"Role {name} is not set up for this project.")
+            kind, account = role.get("kind"), (role.get("account") or "").strip()
+            entry: dict = {"kind": kind, "account": account}
+            if kind == "credential":
+                key = credential_key(account)
+                user, secret = credentials.get(f"PIOS_USER_{key}"), credentials.get(f"PIOS_PASS_{key}")
+                if not user or not secret:
+                    return _blocked(header, f"No saved credential named {account} for role {name}.")
+                role_secrets[name] = {"user": user, "pass": secret}
+            elif kind == "demo":
+                if not plan.demo_sign_in_button:
+                    return _blocked(header, "Demo sign-in needs the label of the demo sign-in button. Set it in the project's test profile.")
+            elif kind == "session":
+                if not round_context.saved_session or not round_context.saved_session.is_file():
+                    return _blocked(header, f"Role {name} uses the saved browser sign-in, which is missing for {environment_name}.")
+                entry["session"] = str(round_context.saved_session)
+            if round_context.session_dir is not None and kind in {"credential", "demo"}:
+                entry["reuse"] = str(round_context.session_dir / f"{hashlib.sha256(name.encode()).hexdigest()[:16]}.json")
+            roles_out[name] = entry
+        round_plan = {
+            "round": True, "role": round_context.role, "roles": roles_out,
+            "created_ids": round_context.created_ids[-5000:], "values": round_context.values,
+            "write_exceptions": round_context.write_exceptions if plan.mode == "full" else [],
+            "linked_creates": round_context.linked_creates and plan.mode == "full",
+            "viewport": list(round_context.viewport) if round_context.viewport else None,
+            "location": list(round_context.location) if round_context.location else None,
+        }
+
     run_dir.mkdir(parents=True, exist_ok=True)
     shots_dir = run_dir / "screens"
     shots_dir.mkdir(exist_ok=True)
@@ -443,7 +585,8 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
         "read_requests": profile.read_requests if profile else [],
         "ignored_requests": profile.ignored_requests if profile else [],
         "inputs": plan.inputs,
-        "steps": [step.model_dump() for step in plan.steps],
+        "steps": steps_out,
+        **round_plan,
     }), encoding="utf-8")
 
     environment = os.environ.copy()
@@ -453,6 +596,7 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
         "QA_OS_LIVE_OUT_DIR": str(shots_dir),
         "QA_OS_NODE_MODULES": str(NODE_MODULES),
         "PLAYWRIGHT_BROWSERS_PATH": str(BROWSERS_PATH),
+        **({"QA_OS_BROWSER_WS": round_context.browser_ws} if round_context and round_context.browser_ws else {}),
         **({"QA_OS_STORAGE_STATE": str(storage_state)} if storage_state and storage_state.is_file() else {}),
         "FORCE_COLOR": "0",
     })
@@ -462,6 +606,9 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
     else:
         environment.pop("QA_OS_LOGIN_USER", None)
         environment.pop("QA_OS_LOGIN_PASS", None)
+    environment.pop("QA_OS_ROLE_SECRETS", None)
+    if role_secrets:
+        environment["QA_OS_ROLE_SECRETS"] = json.dumps(role_secrets)
 
     try:
         completed = run_process(["node", str(RUNNER)], run_dir, environment, RUN_TIMEOUT_SECONDS, should_stop,
@@ -487,6 +634,10 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
         who = f"role {plan.login_role}" if plan.login_role else f"demo account {plan.demo_account}"
         lines.append(f"Sign-in ({who}): {login.get('status', 'UNKNOWN')} — {login.get('detail', '')}")
         if login.get("status") != "PASS":
+            return _blocked(lines, "Checks were not run because sign-in did not complete.")
+    if round_context is not None and round_context.role:
+        lines.append(f"Sign-in (role {round_context.role}): {login.get('status', 'UNKNOWN')} — {login.get('detail', '')}")
+        if login.get("status") not in {"PASS", "SKIPPED"}:
             return _blocked(lines, "Checks were not run because sign-in did not complete.")
     if result.get("stopped"):
         lines.append(f"{result['stopped']}: steps after the stop request were not run.")
@@ -539,6 +690,9 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
             lines.append(f"  [{check['result'].replace('_', ' ')}] {check.get('label', '')} — {check.get('detail', '')}")
         if step.get("error"):
             lines.append(f"  Error: {step['error']}")
+        for extra in step.get("extra_shots") or []:
+            if extra.get("file") and Path(extra["file"]).is_file():
+                screenshots.append((f"Screen {index}: {extra.get('label') or name}", Path(extra["file"]), status == "FAIL"))
         shot = step.get("screenshot")
         if shot and Path(shot).is_file():
             screenshots.append((f"Screen {index}: {name}", Path(shot), status == "FAIL"))
@@ -571,7 +725,8 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
     structured = [{
         "index": step.get("index"), "name": step.get("name", ""), "path": step.get("path", ""),
         "status": step.get("status"), "error": step.get("error"),
-        **{key: step[key] for key in ("duration_ms", "load_ms", "wait_ms", "opened_path", "available") if step.get(key) is not None},
+        **{key: step[key] for key in ("duration_ms", "load_ms", "wait_ms", "opened_path", "available", "capture", "role")
+           if step.get(key) is not None},
         "checks": [{
             "label": check.get("label", ""), "result": check.get("result"),
             "expected": check.get("expected"), "actual": check.get("actual"), "detail": check.get("detail", ""),
@@ -583,4 +738,5 @@ def run_live_plan(run_dir: Path, base_url: str, environment_name: str, plan: Liv
                                                    "read_posts", "ignored_posts")}
     for key in ("allowed_write_urls", "blocked_write_urls", "read_post_urls"):
         network[key] = list(result.get(key) or [])
-    return LiveOutcome(status, "\n".join(lines), screenshots, failing, structured, network)
+    return LiveOutcome(status, "\n".join(lines), screenshots, failing, structured, network,
+                       [str(item) for item in result.get("created_ids") or []], values, changes)

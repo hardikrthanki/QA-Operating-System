@@ -18,7 +18,6 @@ from uuid import uuid4
 
 import keyring
 import httpx
-from docx import Document
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -86,7 +85,7 @@ from .agents import (
 from .analysis_insights import _quote, explain_rule
 from .traceability import (
     ANALYSIS_VERSION, build_source_analysis, case_details, enrich_case, enrich_project_cases, ensure_analysis, load_analysis, save_analysis,
-    scenario_case_id, export_workbook, extract_excel_text, extract_source_text, repair_requirement_refs,
+    scenario_case_id, export_workbook, extract_docx_text, extract_excel_text, extract_source_text, repair_requirement_refs,
     sync_business_rules, validate_project,
 )
 
@@ -670,6 +669,9 @@ def reset_project(project_id: str, payload: ProjectResetIn, db: Session = Depend
     db.execute(text("DELETE FROM source_registry WHERE project_id = :pid"), {"pid": project_id})
     db.execute(text("DELETE FROM project_settings WHERE project_id = :pid AND name != 'credential_names'"), {"pid": project_id})
     db.execute(text("DELETE FROM uat_rounds WHERE project_id = :pid"), {"pid": project_id})
+    db.execute(text("DELETE FROM uat_test_checks WHERE project_id = :pid"), {"pid": project_id})
+    db.execute(text("DELETE FROM uat_test_rounds WHERE project_id = :pid"), {"pid": project_id})
+    shutil.rmtree(PROJECTS_ROOT / project_id / "uat-testing", ignore_errors=True)
     counts["files"] = _clear_project_files(project_id)
     record_event(db, project_id=project_id, action="project.reset", entity_type="project", entity_id=project_id, details=counts)
     db.commit()
@@ -919,18 +921,7 @@ async def upload_source(
             raise HTTPException(status_code=400, detail="Invalid upload name")
         stored.write_bytes(data)
         try:
-            document = Document(str(stored))
-            blocks, heading = [], None
-            for index, paragraph in enumerate(document.paragraphs, 1):
-                content = paragraph.text.strip()
-                if not content:
-                    continue
-                if paragraph.style.name.lower().startswith("heading"):
-                    heading = content[:100]
-                    blocks.append(f"# {content}")
-                else:
-                    blocks.append(f"{content}  [Paragraph {index}" + (f" · {heading}" if heading else "") + "]")
-            extracted = "\n".join(blocks)
+            extracted = extract_docx_text(stored, split_lines=False)
         except Exception as error:
             stored.unlink(missing_ok=True)
             raise HTTPException(status_code=422, detail="The uploaded DOCX file could not be read") from error
@@ -3610,8 +3601,13 @@ def _uat_rows(db: Session, project_id: str) -> list[models.UatRound]:
                            .order_by(models.UatRound.imported_at.desc())))
 
 
-def _uat_view(row: models.UatRound) -> dict:
-    return {**json.loads(row.summary_json), "id": row.id, "round_key": row.round_key, "screenshots": row.screenshots,
+def _uat_view(row: models.UatRound, db: Session | None = None) -> dict:
+    summary = json.loads(row.summary_json)
+    if "roles" not in summary:
+        # Rounds imported before role counts were stored.
+        stored = getattr(row, "results_json", None) or (db.scalar(select(models.UatRound.results_json).where(models.UatRound.id == row.id)) if db else None)
+        summary["roles"] = uat_results.role_counts(json.loads(stored)["cases"]) if stored else []
+    return {**summary, "id": row.id, "round_key": row.round_key, "screenshots": row.screenshots,
             "imported_at": row.imported_at.isoformat() if row.imported_at else None}
 
 
@@ -3630,7 +3626,21 @@ def list_uat_rounds(project_id: str, db: Session = Depends(get_db)):
     rows = db.execute(select(models.UatRound.id, models.UatRound.round_key, models.UatRound.summary_json,
                              models.UatRound.screenshots, models.UatRound.imported_at)
                       .where(models.UatRound.project_id == project_id).order_by(models.UatRound.imported_at.desc()))
-    return [_uat_view(row) for row in rows]
+    return [_uat_view(row, db) for row in rows.all()]
+
+
+@app.get("/projects/{project_id}/uat-coverage")
+def get_uat_coverage(project_id: str, db: Session = Depends(get_db)):
+    """Workflow coverage across the project's UAT rounds. Each step keeps its best state."""
+    get_project(db, project_id)
+    rows = db.execute(select(models.UatRound.id, models.UatRound.title, models.UatRound.results_json)
+                      .where(models.UatRound.project_id == project_id).order_by(models.UatRound.imported_at)).all()
+    rounds = []
+    for row in rows:
+        results = json.loads(row.results_json)
+        rounds.append({"id": row.id, "title": row.title, "basis": results.get("basis") or "",
+                       "coverage": results.get("coverage") or []})
+    return uat_results.overall_coverage(rounds)
 
 
 @app.post("/projects/{project_id}/uat", status_code=201)
@@ -3840,3 +3850,8 @@ def download_report_csv(project_id: str, kind: str, db: Session = Depends(get_db
                     headers={"Content-Disposition": f'attachment; filename="pios-{kind}-{project_id[:8]}.csv"'})
 
 
+import sys  # noqa: E402
+
+from . import uat_testing_api  # noqa: E402
+
+uat_testing_api.register(app, sys.modules[__name__])

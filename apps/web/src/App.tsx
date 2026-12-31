@@ -9,6 +9,7 @@ import { Setup } from './components/Setup'
 import { NEW_PROJECT, Shell, type Screen } from './components/Shell'
 import { TestCases } from './components/TestCases'
 import { UatPage } from './components/uat/UatPage'
+import { UatTestingPage } from './components/uattest/UatTestingPage'
 import { Vision } from './components/Vision'
 import { Workflow } from './components/Workflow'
 import { request } from './lib/api'
@@ -134,6 +135,7 @@ export default function App() {
     {screen === 'observability' && <PlannedPage code="OI" title="Monitoring" onNavigate={setScreen} />}
     {screen === 'knowledge' && <PlannedPage code="RAG" title="Knowledge" onNavigate={setScreen} />}
     {screen === 'explore' && <ExplorePage active={active} busy={busy} mutate={mutate} notify={notify} onNavigate={setScreen} />}
+    {screen === 'uattest' && <UatTestingPage key={activeId} active={active} notify={notify} onNavigate={setScreen} />}
     {screen === 'uat' && <UatPage key={activeId} active={active} notify={notify} onNavigate={setScreen} />}
     {screen === 'findings' && <FindingsPage active={active} notify={notify} onNavigate={setScreen} />}
     {screen === 'agents' && <AgentsPage active={active} summary={summary} busy={busy} mutate={mutate} onNavigate={setScreen} />}

@@ -29,6 +29,8 @@ body {
 .main-area { position: relative; z-index: 1; }
 .main-area::before { display: none; }
 .topbar, .page-content { position: relative; z-index: 1; }
+/* While a top bar menu (search, notifications, Guide) is open, keep it above the page. */
+.topbar:has(.guide-popover, .search-menu, .bell-menu) { z-index: 15; }
 
 .sidebar {
   background:
@@ -183,4 +185,17 @@ body {
 
 @media (max-width: 900px) {
   .cosmos-scene { background-position: right top; }
+}
+
+/* Narrow screens: keep the top bar buttons and the Guide panel on screen. */
+@media (max-width: 900px) {
+  .global-search { flex: 1 1 0; min-width: 0; }
+  .topbar-actions { flex-shrink: 0; }
+}
+@media (max-width: 560px) {
+  .topbar { gap: 8px; }
+  .topbar-actions { gap: 4px; }
+  .search-kbd { display: none; }
+  .guide-btn span { display: none; }
+  .guide-popover { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; max-height: calc(100vh - 80px); }
 }

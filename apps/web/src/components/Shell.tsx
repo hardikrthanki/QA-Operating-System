@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Bell, Bot, Check, ClipboardCheck, Compass, FileText, Gauge, HelpCircle, History, Inbox, LayoutDashboard, Menu, PlayCircle, PieChart, Route, Settings, X, XCircle } from 'lucide-react'
+import { Bell, Bot, Check, ClipboardCheck, Compass, FileText, Gauge, HelpCircle, History, Inbox, LayoutDashboard, ListChecks, Menu, PlayCircle, PieChart, Route, Settings, X, XCircle } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Health, Project, ProjectSummary, TestingPath } from '../lib/types'
 import { cx, testingPath } from '../lib/ui'
@@ -11,7 +11,7 @@ import { ScreenGuide } from './ScreenGuide'
 
 export type Screen =
   | 'start' | 'dashboard' | 'setup' | 'review' | 'requirements' | 'scenarios' | 'cases' | 'flows' | 'vision' | 'workflow'
-  | 'release' | 'observability' | 'knowledge' | 'explore' | 'findings' | 'uat' | 'agents' | 'evidence' | 'reports'
+  | 'release' | 'observability' | 'knowledge' | 'explore' | 'findings' | 'uat' | 'uattest' | 'agents' | 'evidence' | 'reports'
 
 export const NEW_PROJECT = '__new__'
 
@@ -23,12 +23,13 @@ const runTestsItem: NavItem = { id: 'cases', label: 'Run Tests', icon: PlayCircl
 const flowsItem: NavItem = { id: 'flows', label: 'End-to-End Flows', icon: Route }
 const exploreItem: NavItem = { id: 'explore', label: 'Explore', icon: Compass }
 const agentsItem: NavItem = { id: 'agents', label: 'QA Agents', icon: Bot }
+const uatTestItem: NavItem = { id: 'uattest', label: 'UAT Testing', icon: ListChecks }
 
 /** Work steps in the order each path uses them; the other path's steps stay one click away. */
 function workNav(path: TestingPath): { main: NavItem[]; extra: NavItem[] } {
   return path === 'document'
-    ? { main: [requirementsItem, runTestsItem, exploreItem, flowsItem], extra: [agentsItem] }
-    : { main: [exploreItem, flowsItem], extra: [requirementsItem, runTestsItem, agentsItem] }
+    ? { main: [requirementsItem, runTestsItem, exploreItem, flowsItem, uatTestItem], extra: [agentsItem] }
+    : { main: [exploreItem, flowsItem, uatTestItem], extra: [requirementsItem, runTestsItem, agentsItem] }
 }
 
 const resultsNav: NavItem[] = [

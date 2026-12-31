@@ -468,8 +468,11 @@ def test_parser_reads_list_row_and_count_checks_and_keeps_old_approvals_valid():
     before = plain.model_dump(mode="json", exclude={"status", "approved_fingerprint"})
     for item in before["expectations"]:
         item.pop("status", None)
+    for key in ("stay", "as_role"):
+        del before["steps"][0][key]
     for action in before["steps"][0]["actions"]:
-        del action["match"]
+        for key in ("match", "exact", "nth", "optional"):
+            del action[key]
     legacy = hashlib.sha256(json.dumps(before, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     assert plain.fingerprint() == legacy
 
@@ -766,7 +769,7 @@ def test_plan_text_round_trips_steps_checks_modules_and_open_questions():
 
 def test_flows_with_actions_the_text_form_cannot_express_are_not_offered_as_text():
     plan = ScenarioPlan.model_validate({**MANUAL_PLAN, "steps": [{
-        "name": "Zones", "path": "/", "purpose": "Upload", "actions": [{"type": "press", "key": "Enter"}],
+        "name": "Zones", "path": "/", "purpose": "Upload", "actions": [{"type": "press", "key": "Enter", "allow_invalid": True}],
     }]})
     with pytest.raises(ScenarioPlanError, match="cannot be edited as text"):
         plan_to_text(plan)

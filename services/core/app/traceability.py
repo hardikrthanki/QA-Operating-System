@@ -188,27 +188,86 @@ def extract_excel_text(path: Path) -> str:
         workbook.close()
 
 
+def _table_rows(rows: list[list[str]], section: str, start: int = 0) -> list[str]:
+    """Table rows in the same labelled form as Excel rows."""
+    blocks: list[str] = []
+    headers: list[str] = []
+    for offset, row in enumerate(rows, 1):
+        cells = [_cell(value) for value in row]
+        filled = [cell for cell in cells if cell]
+        if not filled or _is_navigation(filled):
+            continue
+        if _looks_like_header(cells):
+            headers = cells
+            continue
+        if headers:
+            sentence = _row_sentence(cells, headers)
+        elif len(filled) == 2 and filled[0].casefold().strip(" :") in {"what it does", "purpose", "overview", "before you start",
+                                                                       "prerequisites", "pre-requisites", "after you finish"}:
+            sentence = f"{filled[0].strip(' :')} — {filled[1]}"
+        else:
+            sentence = " — ".join(filled)
+        if sentence and len(sentence.split()) >= 3:
+            blocks.append(f"{sentence}  [Row {start + offset} · {section[:90]}]")
+    return blocks
+
+
+def extract_docx_text(path: Path, split_lines: bool = True) -> str:
+    """Paragraphs and table rows in document order. Paragraph numbers count only body paragraphs."""
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    document = Document(str(path))
+    blocks, heading, index, row_count = [], None, 0, 0
+    for child in document.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "tbl":
+            table = Table(child, document)
+            rows = []
+            for row in table.rows:
+                cells, previous = [], None
+                for cell in row.cells:
+                    # Merged cells repeat the same cell; keep the text once.
+                    cells.append("" if cell._tc is previous else cell.text)
+                    previous = cell._tc
+                rows.append(cells)
+            blocks.extend(_table_rows(rows, (heading or "Document").replace("]", ")"), row_count))
+            row_count += len(rows)
+            continue
+        if tag != "p":
+            continue
+        index += 1
+        paragraph = Paragraph(child, document)
+        content = paragraph.text.strip()
+        if not content:
+            continue
+        if paragraph.style is not None and (paragraph.style.name or "").lower().startswith("heading"):
+            heading = content[:100]
+            blocks.append(f"# {content}")
+            continue
+        citation = f"  [Paragraph {index}" + (f" · {heading}" if heading else "") + "]"
+        for part in content.splitlines() if split_lines else [content]:
+            part = part.strip()
+            if part:
+                blocks.append(part + citation)
+    return "\n".join(blocks)
+
+
+def extract_csv_text(path: Path, name: str) -> str:
+    import csv
+
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.reader(handle))
+    title = _readable_sheet(Path(name).stem).replace("]", ")")
+    return "\n".join([f"# {title}", *_table_rows(rows, title)])
+
+
 def extract_source_text(source: SourceRegistry) -> str:
     path = Path(source.stored_file_path)
     if path.suffix.lower() in {".xlsx", ".xlsm"}:
         return extract_excel_text(path)
     if path.suffix.lower() == ".docx":
-        document = Document(str(path))
-        blocks, heading = [], None
-        for index, paragraph in enumerate(document.paragraphs, 1):
-            content = paragraph.text.strip()
-            if not content:
-                continue
-            if paragraph.style.name.lower().startswith("heading"):
-                heading = content[:100]
-                blocks.append(f"# {content}")
-            else:
-                citation = f"  [Paragraph {index}" + (f" · {heading}" if heading else "") + "]"
-                for part in content.splitlines():
-                    part = part.strip()
-                    if part:
-                        blocks.append(part + citation)
-        return "\n".join(blocks)
+        return extract_docx_text(path)
     return path.read_text(encoding="utf-8-sig")
 
 

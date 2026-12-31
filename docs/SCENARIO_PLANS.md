@@ -76,6 +76,26 @@ Execution reuses `live_runner.run_live_plan` and `safe_live_runner.cjs`, the sam
 | `Compare <name> <op> [value] [from <base>]` | Check a remembered value |
 | `Expect every row <column> contains <value>` · `… is <value>` | Every row of the list on screen has the value in that column (`is` = the whole cell). The column may be a grouped header's bottom name or its full name. A missing column fails; an empty list is Not verified; when only one page of a longer list is shown, the check says so. Counts as the step's expected result. |
 | `Count <name>` (or `Count rows as <name>`) | Remember the list size: the "of N entries" total when the list shows one, else the rows shown. Use with `Compare after unchanged from before` to check that a reset returns the original count. |
+| `Continue` · `Continue as Name` | Start a new step on the screen already open |
+| `Switch to <role>` | Change role for the next `Open` line (UAT Testing only) |
+| `Click exactly <name>` · `Click #2 <name>` · `Fill #2 <label> = <value>` | Match the whole name, or use the nth match |
+| `Optionally <action>` | Skip the action when it cannot be done |
+| `Pick <label> = <option> [searching <text>]` | Choose from a standard, custom or searchable dropdown |
+| `Row <text> [-> <button>]` | Open a table row or click a control in it |
+| `Confirm <button>` | Click a button in a confirmation dialog; marks the step as writing data |
+| `Upload <file> [with <button>]` | Upload a CSV, PDF, PNG, JPG, XLSX or TXT file from the upload folder |
+| `Download <button> [named <text>]` | Check that a file downloads |
+| `Key <key>` · `Reload` · `Screenshot [label]` | Press a key, reload the page, take an extra screenshot |
+| `Remember page as <name>` · `Open ${name}` | Save the current page address and open it later. `${name}` also works in values and expected text. |
+| `Expect refusal` | The server may refuse this step's save |
+| `Expect message <text>` · `Expect menu A, B` | A toast or validation message; menu items |
+| `Expect button <name>` · `Expect no button <name>` · `Expect disabled <name>` · `Expect enabled <name>` | Control availability. `Expect button exactly <name>` matches the whole name |
+| `Clear <label>` · `Pick <label> = first option` · `Confirm Yes\|OK\|Confirm` | Empty a field; choose whatever is offered first; use the first of these buttons that is shown |
+| `Must be saved` · `Must refuse <button>` · `Must save once with <button>` | The website accepted the save; clicking saves nothing; double-clicking makes one record. The last two click the button themselves |
+| `Must show <value> [beside <label>]` · `Must list <record> with <value>` · `Must not list <record> with <value>` · `Must find no rows` | What the screen or the record's row shows |
+| `Must sort by <column>` · `Must change page` | The list sorts; the next page shows other rows |
+| `Must refuse access` | This role cannot open the page |
+| `Must load in <n> seconds` · `Must fit a phone` · `Must have named controls` | Speed, phone width and names for screen readers |
 
 **Automatic filter checks.** After every `Select`, PIOS waits for the list to reload and looks for a column named like the field (label, `name` without `_id`, aria label or placeholder). If one exists it checks every row contains the chosen option; if none does, it adds a neutral note with the entry count ("no Zone column to check the rows against"), which is never counted as Pass.
 
@@ -86,6 +106,8 @@ Execution reuses `live_runner.run_live_plan` and `safe_live_runner.cjs`, the sam
 Operators: `equals` (`=`), `is not` (`!=`), `contains`, `is empty`, `is not empty`, `increased by N from <base>`, `unchanged from <base>`, `matches rule <rule>`. Fields use dotted paths (`items.0.quantity`). `{{record_name}}` may appear in values, expected text and API paths; it is replaced with the run's shared record name, which must start with `QA-TEST` and use only letters, digits, space, `_`, `.` and `-`. `{{record_code}}` is replaced with a short lowercase code made from the same name (`qt-` plus its last 10 digits, for example `qt-1225101530`; a hash when the name has fewer than 6 digits), for code fields that limit length or format. Add a suffix (`{{record_code}}-z`) when one run creates several records that need different codes.
 
 `matches rule` uses a rule from the project's test profile (`PUT /projects/{id}/test-profile`): the expected value is computed by PIOS from the rule's formula and the values captured in the run, never taken from the app. A rule without a `source` gives **Not verified**, never Pass. A value missing at check time gives **Not verified**, never zero.
+
+UAT Testing also replaces `{{run}}` (four letters or digits, new on every run), `{{run_digits}}` (nine digits), `{{today}}` or `{{today+7}}` (a date) and `{{spaces}}` (three spaces).
 
 ## Trust limits (what the model can and cannot do)
 
@@ -101,6 +123,8 @@ Operators: `equals` (`=`), `is not` (`!=`), `contains`, `is empty`, `is not empt
 - Writes only inside an approved `writes_data` step in `full` mode; the write window closes after that step.
 - **Record boundary:** inside the write window, a write is let through only if its body or URL carries the record prefix (`QA-TEST`), or its URL contains a record id the app returned for a marked write earlier in the same run. Anything else is aborted and fails the step ("Every write targets a QA-TEST record"). Approved sandbox hosts from the test profile are exempt. Sign-in requests are allowed only while signing in.
 - **Sandbox flag:** writing plans need an environment marked `allows_test_writes` (Settings → "May create QA-TEST records"). It cannot be set on Prod or read-only environments. PIOS cannot check that the environment really is a test system; the flag records that a person said so.
+- `Fill <label> = env:QA_OS_TEST_<NAME>` types a secret from an environment variable of the core. Other `env:` names are refused.
+- UAT Testing extends the record boundary across a round and adds two opt-in allowances; see section 10.8 of `HANDOVER.md`.
 - One live run per project at a time. Credentials come from Windows Credential Manager; nothing in a plan stores a password.
 
 ## Stop, timeout and partial completion
